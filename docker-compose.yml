@@ -1,7 +1,6 @@
-version: '3.8'
-
 services:
   conduit-backend:
+    container_name: conduit-backend
     build:
       context: ./con-bakcend
       dockerfile: Dockerfile
@@ -13,14 +12,13 @@ services:
       - conduit-net
 
   conduit-frontend:
+    container_name: conduit-frontend
     build:
       context: ./con-frontend
       dockerfile: Dockerfile
     ports:
       - "3000:3000"
-    environment:
-      # Tell the frontend to proxy API requests to the backend container
-      - NEXT_PUBLIC_API_URL=http://conduit-backend:8080
+
     depends_on:
       - conduit-backend
     networks:

@@ -24,6 +24,10 @@ COPY . .
 # Next.js telemetry is disabled
 ENV NEXT_TELEMETRY_DISABLED 1
 
+# API_URL must be injected at build time — rewrites() is evaluated during next build
+ARG API_URL=http://conduit-backend:8080
+ENV API_URL=${API_URL}
+
 RUN pnpm run build
 
 # Production image, copy all the files and run next

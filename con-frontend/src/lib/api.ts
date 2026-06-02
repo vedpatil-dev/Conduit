@@ -1,5 +1,4 @@
-import { API_ENCRYPTION_ENABLED } from "@/common/constants/app-constants";
-import { encryptPayload, decryptPayload } from "./encryption";
+
 
 interface RequestOptions extends Omit<RequestInit, "body"> {
   body?: unknown;
@@ -28,10 +27,7 @@ export async function apiFetch<T>(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  // Pre-process body for encryption
-  const outBody = body
-    ? (API_ENCRYPTION_ENABLED ? JSON.stringify({ data: encryptPayload(body) }) : JSON.stringify(body))
-    : undefined;
+  const outBody = body ? JSON.stringify(body) : undefined;
 
   let response: Response;
   try {
@@ -64,17 +60,11 @@ export async function apiFetch<T>(
       });
 
       if (!retryResponse.ok) {
-        let errorObj = await retryResponse.json().catch(() => ({}));
-        if (API_ENCRYPTION_ENABLED && errorObj.data && typeof errorObj.data === "string") {
-          try { errorObj = decryptPayload(errorObj.data); } catch {}
-        }
+        const errorObj = await retryResponse.json().catch(() => ({}));
         throw new Error(errorObj.error || `Request failed: ${retryResponse.status}`);
       }
       
-      let retryResult = await retryResponse.json();
-      if (API_ENCRYPTION_ENABLED && retryResult.data && typeof retryResult.data === "string") {
-        try { retryResult = decryptPayload(retryResult.data); } catch {}
-      }
+      const retryResult = await retryResponse.json();
       return retryResult;
     }
 
@@ -86,39 +76,27 @@ export async function apiFetch<T>(
   }
 
   if (!response.ok) {
-    let errorObj = await response.json().catch(() => ({}));
-    if (API_ENCRYPTION_ENABLED && errorObj.data && typeof errorObj.data === "string") {
-      try { errorObj = decryptPayload(errorObj.data); } catch {}
-    }
+    const errorObj = await response.json().catch(() => ({}));
     throw new Error(errorObj.error || `Request failed: ${response.status}`);
   }
 
-  let result = await response.json();
-  if (API_ENCRYPTION_ENABLED && result.data && typeof result.data === "string") {
-    try {
-      result = decryptPayload(result.data);
-    } catch(e) {
-      console.error("Failed to decrypt frontend payload.", e);
-    }
-  }
-  return result;
+  return await response.json();
 }
 
-// --- Token storage (in memory + sessionStorage for tab persistence) ---
+// --- Token storage (in memory + localStorage for multi-tab sync) ---
 
 let accessToken: string | null = null;
 
 export function setAccessToken(token: string) {
   accessToken = token;
   if (typeof window !== "undefined") {
-    sessionStorage.setItem("conduit_access_token", token);
+    localStorage.setItem("conduit_access_token", token);
   }
 }
 
 export function getAccessToken(): string | null {
-  if (accessToken) return accessToken;
   if (typeof window !== "undefined") {
-    accessToken = sessionStorage.getItem("conduit_access_token");
+    accessToken = localStorage.getItem("conduit_access_token");
   }
   return accessToken;
 }
@@ -126,7 +104,7 @@ export function getAccessToken(): string | null {
 export function clearAccessToken() {
   accessToken = null;
   if (typeof window !== "undefined") {
-    sessionStorage.removeItem("conduit_access_token");
+    localStorage.removeItem("conduit_access_token");
   }
 }
 
@@ -138,13 +116,7 @@ async function tryRefreshToken(): Promise<boolean> {
     });
     if (!response.ok) return false;
 
-    // Refresh token result doesn't follow strict data wrapper since it sets a cookie usually
-    // but the payload might be wrapped.
-    let data = await response.json();
-    if (API_ENCRYPTION_ENABLED && data.data && typeof data.data === "string") {
-      try { data = decryptPayload(data.data); } catch {}
-    }
-    
+    const data = await response.json();
     setAccessToken(data.accessToken);
     return true;
   } catch {

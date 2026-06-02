@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuthStore } from "@/store/index";
+import { clearAccessToken } from "@/lib/api";
 
 const PUBLIC_ROUTES = ["/login", "/register", "/auth", "/forgot-password"];
 
@@ -22,6 +23,36 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     tryRestore();
   }, [tryRestore]);
+
+  useEffect(() => {
+    const handleStorageChange = async (event: StorageEvent) => {
+      if (event.key === "conduit_access_token") {
+        if (event.newValue) {
+          // Only restore if this tab is not already authorized to avoid infinite ping-pong loops
+          if (!authorized) {
+            useAuthStore.setState({ isLoading: true });
+            try {
+              await tryRestore();
+            } catch {
+              // ignore
+            }
+          }
+        } else {
+          clearAccessToken();
+          useAuthStore.setState({
+            authorized: false,
+            user: null,
+            isLoading: false,
+          });
+        }
+      }
+    };
+
+    window.addEventListener("storage", handleStorageChange);
+    return () => {
+      window.removeEventListener("storage", handleStorageChange);
+    };
+  }, [tryRestore, authorized]);
 
   useEffect(() => {
     if (isLoading) return;
