@@ -27,12 +27,22 @@ public class RunService {
     private final PipelineService pipelineService;
     private final CredentialService credentialService;
     private final ConduitProperties properties;
+    private final SseEmitterService sseEmitterService;
 
-    public RunService(StorageService storageService, PipelineService pipelineService, CredentialService credentialService, ConduitProperties properties) {
+    public RunService(StorageService storageService, PipelineService pipelineService, CredentialService credentialService, ConduitProperties properties, SseEmitterService sseEmitterService) {
         this.storageService = storageService;
         this.pipelineService = pipelineService;
         this.credentialService = credentialService;
         this.properties = properties;
+        this.sseEmitterService = sseEmitterService;
+    }
+
+    private void saveAndBroadcast(List<Run> runs, String runId) {
+        storageService.write(RUNS_PATH, runs);
+        runs.stream()
+                .filter(r -> r.getId().equals(runId))
+                .findFirst()
+                .ifPresent(run -> sseEmitterService.broadcast(runId, run));
     }
 
     /**
@@ -91,7 +101,7 @@ public class RunService {
         // Persist
         List<Run> runs = new ArrayList<>(storageService.readList(RUNS_PATH, Run.class));
         runs.add(run);
-        storageService.write(RUNS_PATH, runs);
+        saveAndBroadcast(runs, run.getId());
 
         log.info("Triggered run '{}' for pipeline '{}'", run.getId(), pipeline.getName());
 
@@ -130,8 +140,8 @@ public class RunService {
                 sr.getLogs().add("[CANCELLED]");
             }
         }
-
-        storageService.write(RUNS_PATH, runs);
+ 
+        saveAndBroadcast(runs, id);
 
         // Restore pipeline status
         updatePipelineStatus(run.getPipelineId(), PipelineStatus.ACTIVE);
@@ -155,7 +165,7 @@ public class RunService {
             if (run == null) return;
 
             run.setStatus(RunStatus.RUNNING);
-            storageService.write(RUNS_PATH, runs);
+            saveAndBroadcast(runs, runId);
 
             // Create persistent workspace per pipeline (reuse across runs)
             java.nio.file.Path baseRunsDir = java.nio.file.Paths.get(properties.getDataDir(), "data", "runs");
@@ -182,7 +192,7 @@ public class RunService {
                 String cmd = currentStage.getCommand() != null ? currentStage.getCommand() : "echo 'No command'";
                 currentStage.getLogs().add("> " + cmd);
                 currentStage.getLogs().add("[INFO] Workspace: " + workspacePath.toAbsolutePath().toString());
-                storageService.write(RUNS_PATH, runs);
+                saveAndBroadcast(runs, runId);
 
                 // Create a temporary script file to run the command (supports multi-line)
                 java.nio.file.Path tempDir = java.nio.file.Paths.get(System.getProperty("java.io.tmpdir"));
@@ -259,22 +269,29 @@ public class RunService {
                                         .findFirst().orElse(null);
                                     if (writeStage != null) {
                                         writeStage.setLogs(new ArrayList<>(currentStage.getLogs()));
-                                        storageService.write(RUNS_PATH, writeRuns);
+                                        saveAndBroadcast(writeRuns, runId);
                                         lastWrite = System.currentTimeMillis();
                                     }
                                 }
                             }
                         }
                     } else {
-                        if (!process.isAlive()) break;
+                        if (!process.isAlive()) {
+                            // Read any remaining output before terminating
+                            String line;
+                            while ((line = reader.readLine()) != null) {
+                                currentStage.getLogs().add(line);
+                            }
+                            break;
+                        }
                         Thread.sleep(50);
                     }
                 }
 
-                // Read any remaining output just in case
-                while (reader.ready()) {
-                    String line = reader.readLine();
-                    if (line != null) currentStage.getLogs().add(line);
+                // Exhaustively drain the stream of any unread logs
+                String remainingLine;
+                while ((remainingLine = reader.readLine()) != null) {
+                    currentStage.getLogs().add(remainingLine);
                 }
 
                 // Make sure process is actually dead
@@ -285,12 +302,18 @@ public class RunService {
                 int exitCode = process.exitValue();
                 boolean passed = (exitCode == 0);
 
+                // Preserve all accumulated logs before re-fetching from storage
+                List<String> accumulatedLogs = new ArrayList<>(currentStage.getLogs());
+
                 // Update final status for this stage
                 runs = new ArrayList<>(storageService.readList(RUNS_PATH, Run.class));
                 run = runs.stream().filter(r -> r.getId().equals(runId)).findFirst().orElse(null);
                 if (run == null) return;
                 currentStage = run.getStageResults().stream().filter(s -> s.getStageId().equals(stage.getStageId())).findFirst().orElse(null);
                 if (currentStage == null) continue;
+
+                // Restore complete accumulated logs
+                currentStage.setLogs(accumulatedLogs);
 
                 if (run.getStatus() == RunStatus.CANCELLED || currentStage.getStatus() == RunStatus.CANCELLED) {
                      break; // outer loop
@@ -304,7 +327,7 @@ public class RunService {
                     currentStage.getLogs().add("[ERROR] Failed with exit code " + exitCode);
                 }
                 currentStage.setFinishedAt(Instant.now());
-                storageService.write(RUNS_PATH, runs);
+                saveAndBroadcast(runs, runId);
 
                 if (!passed) {
                     run.setStatus(RunStatus.FAILED);
@@ -325,7 +348,7 @@ public class RunService {
                             sr.getLogs().add("[SKIPPED] Previous stage failed");
                         }
                     }
-                    storageService.write(RUNS_PATH, runs);
+                    saveAndBroadcast(runs, runId);
                     updatePipelineStatus(pipelineId, PipelineStatus.ACTIVE);
                     log.info("Run '{}' FAILED at stage '{}'", runId, currentStage.getStageName());
                     break; // stop executing further stages
@@ -341,7 +364,7 @@ public class RunService {
                 if (run.getStartedAt() != null) {
                     run.setDurationMs(run.getFinishedAt().toEpochMilli() - run.getStartedAt().toEpochMilli());
                 }
-                storageService.write(RUNS_PATH, runs);
+                saveAndBroadcast(runs, runId);
                 updatePipelineStatus(pipelineId, PipelineStatus.ACTIVE);
                 log.info("Run '{}' PASSED successfully", runId);
             }
@@ -359,7 +382,7 @@ public class RunService {
                     if (run.getStartedAt() != null) {
                         run.setDurationMs(run.getFinishedAt().toEpochMilli() - run.getStartedAt().toEpochMilli());
                     }
-                    storageService.write(RUNS_PATH, runs);
+                    saveAndBroadcast(runs, runId);
                     updatePipelineStatus(pipelineId, PipelineStatus.ACTIVE);
                 }
             } catch (Exception ignored) {}
@@ -412,16 +435,18 @@ public class RunService {
         }
         // ConduitFile — checkout + parse the actual file
         else if (pipeline.getDefinitionType() == DefinitionType.CONDUIT_FILE) {
-            String repo = pipeline.getRepoUrl() != null ? pipeline.getRepoUrl() : "...";
+            String repo = pipeline.getRepoUrl();
+            boolean hasRepo = repo != null && !repo.isBlank();
             String branch = pipeline.getBranch() != null ? pipeline.getBranch() : "main";
             String filePath = pipeline.getConduitFilePath() != null ? pipeline.getConduitFilePath() : "ConduitFile";
 
             boolean isWindows = System.getProperty("os.name").toLowerCase().startsWith("windows");
-            String checkoutCmd = isWindows ?
-                    "if exist .git (\n  git fetch origin\n  git reset --hard origin/" + branch + "\n) else (\n  git clone -b " + branch + " " + repo + " .\n)" :
-                    "if [ -d .git ]; then\n  git fetch origin\n  git reset --hard origin/" + branch + "\nelse\n  git clone -b " + branch + " " + repo + " .\nfi";
-
-            results.add(new StageResult(UUID.randomUUID().toString(), "Checkout", checkoutCmd));
+            if (hasRepo) {
+                String checkoutCmd = isWindows ?
+                        "if exist .git (\n  git fetch origin\n  git reset --hard origin/" + branch + "\n) else (\n  git clone -b " + branch + " " + repo + " .\n)" :
+                        "if [ -d .git ]; then\n  git fetch origin\n  git reset --hard origin/" + branch + "\nelse\n  git clone -b " + branch + " " + repo + " .\nfi";
+                results.add(new StageResult(UUID.randomUUID().toString(), "Checkout", checkoutCmd));
+            }
             results.add(new StageResult(UUID.randomUUID().toString(), "Parse " + filePath, isWindows ? "type " + filePath : "cat " + filePath));
             results.add(new StageResult(UUID.randomUUID().toString(), "Build", isWindows ? "build.bat" : "sh ./build.sh"));
             results.add(new StageResult(UUID.randomUUID().toString(), "Test", isWindows ? "test.bat" : "sh ./test.sh"));
@@ -429,27 +454,39 @@ public class RunService {
         }
         // Script — parse the actual script content into stages
         else if (pipeline.getDefinitionType() == DefinitionType.SCRIPT) {
-            String repo = pipeline.getRepoUrl() != null ? pipeline.getRepoUrl() : "...";
+            String repo = pipeline.getRepoUrl();
+            boolean hasRepo = repo != null && !repo.isBlank();
             String branch = pipeline.getBranch() != null ? pipeline.getBranch() : "main";
             
             boolean isWindows = System.getProperty("os.name").toLowerCase().startsWith("windows");
-            String checkoutCmd = isWindows ?
-                    "if exist .git (\n  git fetch origin\n  git reset --hard origin/" + branch + "\n) else (\n  git clone -b " + branch + " " + repo + " .\n)" :
-                    "if [ -d .git ]; then\n  git fetch origin\n  git reset --hard origin/" + branch + "\nelse\n  git clone -b " + branch + " " + repo + " .\nfi";
-
-            // First stage: checkout
-            results.add(new StageResult(UUID.randomUUID().toString(), "Checkout", checkoutCmd));
+            if (hasRepo) {
+                String checkoutCmd = isWindows ?
+                        "if exist .git (\n  git fetch origin\n  git reset --hard origin/" + branch + "\n) else (\n  git clone -b " + branch + " " + repo + " .\n)" :
+                        "if [ -d .git ]; then\n  git fetch origin\n  git reset --hard origin/" + branch + "\nelse\n  git clone -b " + branch + " " + repo + " .\nfi";
+                // First stage: checkout
+                results.add(new StageResult(UUID.randomUUID().toString(), "Checkout", checkoutCmd));
+            }
 
             String script = pipeline.getScript();
             if (script != null && !script.isBlank()) {
                 boolean parsedDeclarative = false;
+                Pattern shPattern = Pattern.compile("^sh\\s*\\(?\\s*['\"](.*?)['\"]\\s*\\)?$", Pattern.DOTALL);
+                
                 if (script.contains("pipeline") && script.contains("stage")) {
                     Pattern pattern = Pattern.compile("stage\\s*\\(\\s*['\"](.*?)['\"]\\s*\\)\\s*\\{.*?steps\\s*\\{(.*?)\\}(?=\\s*\\}|\\s*stage)", Pattern.DOTALL);
                     java.util.regex.Matcher matcher = pattern.matcher(script);
                     while (matcher.find()) {
                         String stageName = matcher.group(1).trim();
                         String cmds = matcher.group(2).trim();
-                        results.add(new StageResult(UUID.randomUUID().toString(), stageName, cmds));
+                        
+                        // Extract inner command from sh '...' wrapper
+                        String finalCmd = cmds;
+                        java.util.regex.Matcher shMatcher = shPattern.matcher(cmds);
+                        if (shMatcher.find()) {
+                            finalCmd = shMatcher.group(1);
+                        }
+                        
+                        results.add(new StageResult(UUID.randomUUID().toString(), stageName, finalCmd));
                         parsedDeclarative = true;
                     }
                 }
@@ -462,7 +499,15 @@ public class RunService {
                         String trimmed = line.trim();
                         if (trimmed.isEmpty() || trimmed.startsWith("//") || trimmed.startsWith("#")) continue;
                         String stageName = "Step " + stepNum + ": " + (trimmed.length() > 30 ? trimmed.substring(0, 30) + "..." : trimmed);
-                        results.add(new StageResult(UUID.randomUUID().toString(), stageName, trimmed));
+                        
+                        // Extract inner command from sh '...' wrapper
+                        String finalCmd = trimmed;
+                        java.util.regex.Matcher shMatcher = shPattern.matcher(trimmed);
+                        if (shMatcher.find()) {
+                            finalCmd = shMatcher.group(1);
+                        }
+                        
+                        results.add(new StageResult(UUID.randomUUID().toString(), stageName, finalCmd));
                         stepNum++;
                     }
                 }

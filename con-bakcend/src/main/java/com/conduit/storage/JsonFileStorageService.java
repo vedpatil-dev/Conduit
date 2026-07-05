@@ -27,7 +27,6 @@ import java.util.stream.Stream;
  * <p>
  * All writes are atomic: write to {@code .tmp} first, then {@code Files.move(ATOMIC_MOVE)}.
  */
-@Service
 public class JsonFileStorageService implements StorageService {
 
     private static final Logger log = LoggerFactory.getLogger(JsonFileStorageService.class);

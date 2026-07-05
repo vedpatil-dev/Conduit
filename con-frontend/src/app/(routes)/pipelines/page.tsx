@@ -36,6 +36,18 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { PageHeader } from "@/components/ui/page-header";
+import { FeedbackAlert } from "@/components/ui/feedback-alert";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableCell,
+} from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/ui/empty-state";
 
 export default function PipelinesPage() {
   const router = useRouter();
@@ -95,91 +107,71 @@ export default function PipelinesPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-foreground flex items-center gap-2">
-            <GitMerge className="h-6 w-6" />
-            Pipelines
-          </h2>
-          <p className="text-sm text-muted-foreground mt-1">
-            {pipelines.length} pipeline{pipelines.length !== 1 ? "s" : ""} configured
-          </p>
-        </div>
+      <PageHeader
+        title="Pipelines"
+        description={`${pipelines.length} pipeline${pipelines.length !== 1 ? "s" : ""} configured`}
+        icon={GitMerge}
+      >
         <Button className="gap-2" onClick={() => router.push("/pipelines/new")}>
           <Plus className="h-4 w-4" />
           New Pipeline
         </Button>
-      </div>
+      </PageHeader>
 
-      {/* Feedback messages */}
-      {successMsg && (
-        <div className="flex items-center gap-2 text-sm font-medium text-green-600 dark:text-green-400 px-4 py-2.5 rounded-lg bg-green-500/10 border border-green-500/20">
-          <Check className="h-4 w-4" /> {successMsg}
-        </div>
-      )}
-      {displayError && (
-        <div className="flex items-center gap-2 text-sm font-medium text-destructive px-4 py-3 rounded-lg bg-destructive/10 border border-destructive/20 animate-in fade-in slide-in-from-top-2">
-          <AlertTriangle className="h-4 w-4" /> {displayError}
-          <button onClick={() => setError(null)} className="ml-auto"><X className="h-3.5 w-3.5" /></button>
-        </div>
-      )}
+      <FeedbackAlert message={successMsg} type="success" />
+      <FeedbackAlert message={displayError} type="error" onClose={() => setError(null)} />
 
       {/* Pipelines table */}
       {isLoading ? (
         <div className="flex items-center justify-center h-40 text-muted-foreground">Loading...</div>
       ) : pipelines.length === 0 ? (
-        <div className="border rounded-xl bg-card flex flex-col items-center justify-center py-20 text-center">
-          <GitMerge className="h-12 w-12 text-muted-foreground/30 mb-4" />
-          <h3 className="text-lg font-semibold text-foreground mb-1">No pipelines yet</h3>
-          <p className="text-sm text-muted-foreground mb-6 max-w-md">
-            Create your first CI/CD pipeline — choose from ConduitFile, Script, or Freestyle.
-          </p>
-          <Button className="gap-2" onClick={() => router.push("/pipelines/new")}>
-            <Plus className="h-4 w-4" />
-            Create Pipeline
-          </Button>
-        </div>
+        <EmptyState
+          icon={GitMerge}
+          title="No pipelines yet"
+          description="Create your first CI/CD pipeline — choose from ConduitFile, Script, or Freestyle."
+          actionLabel="Create Pipeline"
+          onAction={() => router.push("/pipelines/new")}
+        />
       ) : (
         <div className="border rounded-xl overflow-hidden bg-card">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b bg-muted/30">
-                <th className="text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider px-4 py-3">Pipeline</th>
-                <th className="text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider px-4 py-3 hidden md:table-cell">Definition</th>
-                <th className="text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider px-4 py-3 hidden lg:table-cell">Repository</th>
-                <th className="text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider px-4 py-3 hidden lg:table-cell">Trigger</th>
-                <th className="text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider px-4 py-3">Status</th>
-                <th className="text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider px-4 py-3 hidden md:table-cell">Created</th>
-                <th className="text-right text-xs font-semibold text-muted-foreground uppercase tracking-wider px-4 py-3">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-muted/30">
+                <TableHead className="px-4 py-3">Pipeline</TableHead>
+                <TableHead className="px-4 py-3 hidden md:table-cell">Definition</TableHead>
+                <TableHead className="px-4 py-3 hidden lg:table-cell">Repository</TableHead>
+                <TableHead className="px-4 py-3 hidden lg:table-cell">Trigger</TableHead>
+                <TableHead className="px-4 py-3">Status</TableHead>
+                <TableHead className="px-4 py-3 hidden md:table-cell">Created</TableHead>
+                <TableHead className="px-4 py-3 text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {pipelines.map((pipeline) => (
-                <tr
+                <TableRow
                   key={pipeline.id}
-                  className="hover:bg-muted/20 transition-colors cursor-pointer"
+                  className="cursor-pointer"
                   onClick={() => router.push(`/pipelines/${pipeline.id}`)}
                 >
                   {/* Name */}
-                  <td className="px-4 py-3">
+                  <TableCell className="px-4 py-3">
                     <div>
                       <p className="text-sm font-medium text-foreground">{pipeline.name}</p>
                       {pipeline.description && (
                         <p className="text-xs text-muted-foreground truncate max-w-[200px]">{pipeline.description}</p>
                       )}
                     </div>
-                  </td>
+                  </TableCell>
 
                   {/* Definition type */}
-                  <td className="px-4 py-3 hidden md:table-cell">
-                    <span className={`inline-flex items-center text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${DEFINITION_COLORS[pipeline.definitionType] || ""}`}>
+                  <TableCell className="px-4 py-3 hidden md:table-cell">
+                    <Badge variant="outline" className={DEFINITION_COLORS[pipeline.definitionType] || ""}>
                       {DEFINITION_LABELS[pipeline.definitionType] || pipeline.definitionType}
-                    </span>
-                  </td>
+                    </Badge>
+                  </TableCell>
 
                   {/* Repo */}
-                  <td className="px-4 py-3 hidden lg:table-cell">
+                  <TableCell className="px-4 py-3 hidden lg:table-cell">
                     {pipeline.repoUrl ? (
                       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                         <GitBranch className="h-3.5 w-3.5 shrink-0" />
@@ -193,30 +185,30 @@ export default function PipelinesPage() {
                     ) : (
                       <span className="text-xs text-muted-foreground">—</span>
                     )}
-                  </td>
+                  </TableCell>
 
                   {/* Trigger */}
-                  <td className="px-4 py-3 hidden lg:table-cell">
+                  <TableCell className="px-4 py-3 hidden lg:table-cell">
                     <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                       {triggerIcon(pipeline.trigger)}
                       {TRIGGER_LABELS[pipeline.trigger] || pipeline.trigger}
                     </span>
-                  </td>
+                  </TableCell>
 
                   {/* Status */}
-                  <td className="px-4 py-3">
-                    <span className={`inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${STATUS_COLORS[pipeline.status] || ""}`}>
+                  <TableCell className="px-4 py-3">
+                    <Badge variant="outline" className={STATUS_COLORS[pipeline.status] || ""}>
                       {pipeline.status}
-                    </span>
-                  </td>
+                    </Badge>
+                  </TableCell>
 
                   {/* Created */}
-                  <td className="px-4 py-3 hidden md:table-cell">
+                  <TableCell className="px-4 py-3 hidden md:table-cell">
                     <span className="text-xs text-muted-foreground">{formatDate(pipeline.createdAt)}</span>
-                  </td>
+                  </TableCell>
 
                   {/* Actions */}
-                  <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                  <TableCell className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                     {deleteConfirm === pipeline.id ? (
                       <div className="inline-flex items-center gap-2">
                         <span className="text-xs text-destructive">Delete?</span>
@@ -226,9 +218,9 @@ export default function PipelinesPage() {
                     ) : (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <button className="p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors">
+                          <Button variant="ghost" size="icon" className="h-8 w-8 p-0">
                             <MoreHorizontal className="h-4 w-4" />
-                          </button>
+                          </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem onClick={() => router.push(`/pipelines/${pipeline.id}`)}>
@@ -247,11 +239,11 @@ export default function PipelinesPage() {
                         </DropdownMenuContent>
                       </DropdownMenu>
                     )}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
     </div>

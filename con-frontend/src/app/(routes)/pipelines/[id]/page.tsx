@@ -54,6 +54,15 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableCell,
+} from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -68,6 +77,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import PipelineGraph from "@/components/PipelineGraph";
+import { PageHeader } from "@/components/ui/page-header";
+import { FeedbackAlert } from "@/components/ui/feedback-alert";
 
 export default function PipelineDetailPage() {
   const params = useParams();
@@ -251,70 +262,53 @@ export default function PipelineDetailPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <button onClick={() => router.push("/pipelines")} className="p-2 mt-0.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors">
-            <ArrowLeft className="h-5 w-5" />
-          </button>
-          <div>
-            <h2 className="text-2xl font-bold text-foreground flex items-center gap-2">
-              <GitMerge className="h-6 w-6" /> {pipeline.name}
-            </h2>
-            <div className="flex items-center gap-2 mt-1">
-              <span className={`inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${DEFINITION_COLORS[pipeline.definitionType] || ""}`}>
-                {definitionIcon(pipeline.definitionType)} {DEFINITION_LABELS[pipeline.definitionType]}
-              </span>
-              {pipeline.description && <span className="text-sm text-muted-foreground">— {pipeline.description}</span>}
-            </div>
+      <PageHeader
+        title={pipeline.name}
+        icon={GitMerge}
+        onBack={() => router.push("/pipelines")}
+        description={
+          <div className="flex items-center gap-2">
+            <span className={`inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${DEFINITION_COLORS[pipeline.definitionType] || ""}`}>
+              {definitionIcon(pipeline.definitionType)} {DEFINITION_LABELS[pipeline.definitionType]}
+            </span>
+            {pipeline.description && <span className="text-sm text-muted-foreground">— {pipeline.description}</span>}
           </div>
-        </div>
-        <div className="flex items-center gap-2 ml-11 sm:ml-0">
-          {!isEditing ? (
-            <>
-              <Button
-                size="sm"
-                className="gap-1.5"
-                onClick={handleTrigger}
-                disabled={isTriggering || pipeline.status !== "ACTIVE"}
-              >
-                {isTriggering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-                {isTriggering ? "Starting..." : "Run Pipeline"}
+        }
+      >
+        {!isEditing ? (
+          <>
+            <Button
+              size="sm"
+              className="gap-1.5"
+              onClick={handleTrigger}
+              disabled={isTriggering || pipeline.status !== "ACTIVE"}
+            >
+              {isTriggering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+              {isTriggering ? "Starting..." : "Run Pipeline"}
+            </Button>
+            <Button variant="outline" size="sm" className="gap-1.5" onClick={startEditing}><Edit3 className="h-3.5 w-3.5" /> Edit</Button>
+            {deleteConfirm ? (
+              <div className="inline-flex items-center gap-2">
+                <span className="text-xs text-destructive">Delete?</span>
+                <Button size="sm" variant="destructive" className="h-8 text-xs" onClick={handleDelete}>Yes</Button>
+                <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setDeleteConfirm(false)}>No</Button>
+              </div>
+            ) : (
+              <Button variant="outline" size="sm" className="gap-1.5 text-destructive hover:text-destructive" onClick={() => setDeleteConfirm(true)}>
+                <Trash2 className="h-3.5 w-3.5" /> Delete
               </Button>
-              <Button variant="outline" size="sm" className="gap-1.5" onClick={startEditing}><Edit3 className="h-3.5 w-3.5" /> Edit</Button>
-              {deleteConfirm ? (
-                <div className="inline-flex items-center gap-2">
-                  <span className="text-xs text-destructive">Delete?</span>
-                  <Button size="sm" variant="destructive" className="h-8 text-xs" onClick={handleDelete}>Yes</Button>
-                  <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setDeleteConfirm(false)}>No</Button>
-                </div>
-              ) : (
-                <Button variant="outline" size="sm" className="gap-1.5 text-destructive hover:text-destructive" onClick={() => setDeleteConfirm(true)}>
-                  <Trash2 className="h-3.5 w-3.5" /> Delete
-                </Button>
-              )}
-            </>
-          ) : (
-            <>
-              <Button size="sm" className="gap-1.5" onClick={handleSave} disabled={isSaving}><Save className="h-3.5 w-3.5" /> {isSaving ? "Saving..." : "Save"}</Button>
-              <Button variant="ghost" size="sm" onClick={() => setIsEditing(false)}>Cancel</Button>
-            </>
-          )}
-        </div>
-      </div>
+            )}
+          </>
+        ) : (
+          <>
+            <Button size="sm" className="gap-1.5" onClick={handleSave} disabled={isSaving}><Save className="h-3.5 w-3.5" /> {isSaving ? "Saving..." : "Save"}</Button>
+            <Button variant="ghost" size="sm" onClick={() => setIsEditing(false)}>Cancel</Button>
+          </>
+        )}
+      </PageHeader>
 
-      {/* Feedback */}
-      {successMsg && (
-        <div className="flex items-center gap-2 text-sm font-medium text-green-600 dark:text-green-400 px-4 py-2.5 rounded-lg bg-green-500/10 border border-green-500/20">
-          <Check className="h-4 w-4" /> {successMsg}
-        </div>
-      )}
-      {displayError && (
-        <div className="flex items-center gap-2 text-sm font-medium text-destructive px-4 py-2.5 rounded-lg bg-destructive/10 border border-destructive/20 animate-in fade-in slide-in-from-top-2">
-          <AlertTriangle className="h-4 w-4" /> {displayError}
-          <button onClick={() => setError(null)} className="ml-auto"><X className="h-3 w-3" /></button>
-        </div>
-      )}
+      <FeedbackAlert message={successMsg} type="success" />
+      <FeedbackAlert message={displayError} type="error" onClose={() => setError(null)} />
 
       {!isEditing ? (
         /* --- VIEW MODE --- */
@@ -438,17 +432,17 @@ export default function PipelineDetailPage() {
                     <Clock className="h-4 w-4" /> Pipeline Executions
                   </h3>
                 </div>
-                <table className="w-full text-sm text-left">
-                  <thead className="text-xs uppercase bg-muted/50 text-muted-foreground border-b">
-                    <tr>
-                      <th className="px-5 py-3 font-semibold">Run ID</th>
-                      <th className="px-5 py-3 font-semibold">Status</th>
-                      <th className="px-5 py-3 font-semibold">Date</th>
-                      <th className="px-5 py-3 font-semibold">Duration</th>
-                      <th className="px-5 py-3 font-semibold">Details</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/30">
+                      <TableHead className="px-5 py-3 font-semibold">Run ID</TableHead>
+                      <TableHead className="px-5 py-3 font-semibold">Status</TableHead>
+                      <TableHead className="px-5 py-3 font-semibold">Date</TableHead>
+                      <TableHead className="px-5 py-3 font-semibold">Duration</TableHead>
+                      <TableHead className="px-5 py-3 font-semibold">Details</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {recentRuns.map((run) => {
                       let progressPct = 0;
                       if (run.status === "RUNNING") {
@@ -460,13 +454,13 @@ export default function PipelineDetailPage() {
                       }
 
                       return (
-                        <tr 
+                        <TableRow 
                           key={run.id} 
-                          className="border-b last:border-0 hover:bg-muted/10 cursor-pointer transition-colors"
+                          className="cursor-pointer"
                           onClick={() => router.push(`/pipelines/${id}/runs/${run.id}`)}
                         >
-                          <td className="px-5 py-3 font-mono text-xs">#{run.id.substring(0, 8)}</td>
-                          <td className="px-5 py-3">
+                          <TableCell className="px-5 py-3 font-mono text-xs">#{run.id.substring(0, 8)}</TableCell>
+                          <TableCell className="px-5 py-3">
                             {run.status === "RUNNING" ? (
                               <div className="flex items-center gap-2 max-w-[120px]">
                                 <div className="flex-1 h-1.5 bg-cyan-100 dark:bg-cyan-900/30 rounded-full overflow-hidden">
@@ -480,19 +474,19 @@ export default function PipelineDetailPage() {
                                 </span>
                               </div>
                             ) : (
-                              <span className={`inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${RUN_STATUS_COLORS[run.status] || ""}`}>
+                              <Badge variant="outline" className={RUN_STATUS_COLORS[run.status] || ""}>
                                 {run.status}
-                              </span>
+                              </Badge>
                             )}
-                          </td>
-                          <td className="px-5 py-3 text-muted-foreground text-xs">{formatDate(run.startedAt)}</td>
-                          <td className="px-5 py-3 text-muted-foreground text-xs">{run.durationMs > 0 ? formatDuration(run.durationMs) : "—"}</td>
-                          <td className="px-5 py-3 text-primary font-medium text-xs hover:underline">View Run &rarr;</td>
-                        </tr>
+                          </TableCell>
+                          <TableCell className="px-5 py-3 text-muted-foreground text-xs">{formatDate(run.startedAt)}</TableCell>
+                          <TableCell className="px-5 py-3 text-muted-foreground text-xs">{run.durationMs > 0 ? formatDuration(run.durationMs) : "—"}</TableCell>
+                          <TableCell className="px-5 py-3 text-primary font-medium text-xs hover:underline">View Run &rarr;</TableCell>
+                        </TableRow>
                       );
                     })}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
             )}
           </div>

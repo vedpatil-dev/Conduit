@@ -8,6 +8,7 @@ import {
   type Pipeline,
 } from "@/lib/pipelines";
 import { cancelRun, getRun, RUN_STATUS_COLORS, type Run } from "@/lib/runs";
+import { getAccessToken } from "@/lib/api";
 import PipelineGraph from "@/components/PipelineGraph";
 import {
   ArrowLeft,
@@ -23,6 +24,8 @@ import {
   StopCircle
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
+import { FeedbackAlert } from "@/components/ui/feedback-alert";
 
 function getStatusIcon(status?: string) {
   switch (status) {
@@ -75,11 +78,37 @@ export default function RunDetailPage() {
   const { data: run, isLoading: isRunLoading, error: runError } = useQuery({
     queryKey: ["run", runId],
     queryFn: () => getRun(runId),
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      return (status === "QUEUED" || status === "RUNNING") ? 500 : false;
-    },
   });
+
+  // Listen to real-time build updates via Server-Sent Events (SSE)
+  useEffect(() => {
+    if (run && run.status !== "QUEUED" && run.status !== "RUNNING") {
+      return;
+    }
+
+    const token = getAccessToken();
+    const url = `/api/runs/${runId}/stream` + (token ? `?token=${encodeURIComponent(token)}` : "");
+    const eventSource = new EventSource(url);
+
+    eventSource.onmessage = (event) => {
+      try {
+        const updatedRun = JSON.parse(event.data);
+        queryClient.setQueryData(["run", runId], updatedRun);
+        queryClient.invalidateQueries({ queryKey: ["runs", pipelineId] });
+      } catch (e) {
+        console.error("Failed to parse SSE event", e);
+      }
+    };
+
+    eventSource.onerror = (err) => {
+      console.error("SSE Connection error, closing emitter.", err);
+      eventSource.close();
+    };
+
+    return () => {
+      eventSource.close();
+    };
+  }, [runId, run?.status, queryClient, pipelineId]);
 
   const isLoading = isPipelineLoading || isRunLoading;
   const errorObj = pipelineError || runError;
@@ -115,59 +144,50 @@ export default function RunDetailPage() {
 
   if (displayError || !pipeline || !run) {
     return (
-      <div className="flex items-center gap-2 text-sm font-medium text-destructive px-4 py-3 rounded-lg bg-destructive/10 border border-destructive/20 animate-in fade-in slide-in-from-top-2">
-        <AlertTriangle className="h-4 w-4" /> {displayError || "Run not found"}
-      </div>
+      <FeedbackAlert message={displayError || "Run not found"} type="error" />
     );
   }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => router.push(`/pipelines/${pipelineId}`)}
-            className="p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
-          >
-            <ArrowLeft className="h-5 w-5" />
-          </button>
-          <div>
-            <div className="flex items-center gap-3">
-              <h2 className="text-2xl font-bold text-foreground flex items-center gap-2">
-                {pipeline.name} <span className="text-muted-foreground font-normal">#{run.id.substring(0, 6)}</span>
-              </h2>
-              {run.status === "RUNNING" ? (
-                <div className="flex items-center gap-3 w-32 ml-2">
-                  <div className="flex-1 h-2 bg-cyan-100 dark:bg-cyan-900/30 rounded-full overflow-hidden">
-                    <div 
-                      className="h-full bg-cyan-500 transition-all duration-500 ease-out rounded-full shadow-[0_0_8px_rgba(6,182,212,0.6)]" 
-                      style={{ width: `${progressPct}%` }}
-                    />
-                  </div>
-                  <span className="text-[11px] font-bold text-cyan-600 dark:text-cyan-400 tabular-nums">
-                    {progressPct}%
-                  </span>
+      <PageHeader
+        title={
+          <div className="flex items-center gap-3">
+            <span>{pipeline.name}</span>
+            <span className="text-muted-foreground font-normal text-lg">#{run.id.substring(0, 6)}</span>
+            {run.status === "RUNNING" ? (
+              <div className="flex items-center gap-3 w-32 ml-2">
+                <div className="flex-1 h-2 bg-cyan-100 dark:bg-cyan-900/30 rounded-full overflow-hidden">
+                  <div 
+                    className="h-full bg-cyan-500 transition-all duration-500 ease-out rounded-full shadow-[0_0_8px_rgba(6,182,212,0.6)]" 
+                    style={{ width: `${progressPct}%` }}
+                  />
                 </div>
-              ) : (
-                <span className={`inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${RUN_STATUS_COLORS[run.status] || ""}`}>
-                  {run.status}
+                <span className="text-[11px] font-bold text-cyan-600 dark:text-cyan-400 tabular-nums">
+                  {progressPct}%
                 </span>
-              )}
-            </div>
-            <p className="text-sm text-muted-foreground mt-1 flex items-center gap-3">
-              <span>{formatDate(run.startedAt)}</span>
-              {run.durationMs > 0 && <span>• {formatDuration(run.durationMs)}</span>}
-            </p>
+              </div>
+            ) : (
+              <span className={`inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${RUN_STATUS_COLORS[run.status] || ""}`}>
+                {run.status}
+              </span>
+            )}
           </div>
-        </div>
-
+        }
+        description={
+          <p className="text-sm text-muted-foreground mt-1 flex items-center gap-3">
+            <span>{formatDate(run.startedAt)}</span>
+            {run.durationMs > 0 && <span>• {formatDuration(run.durationMs)}</span>}
+          </p>
+        }
+        onBack={() => router.push(`/pipelines/${pipelineId}`)}
+      >
         {(run.status === "QUEUED" || run.status === "RUNNING") && (
           <Button variant="destructive" onClick={handleCancel} className="gap-2">
             <StopCircle className="h-4 w-4" /> Cancel Run
           </Button>
         )}
-      </div>
+      </PageHeader>
 
       <div className="space-y-6">
         {/* Pipeline Graph */}

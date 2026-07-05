@@ -25,12 +25,24 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableCell,
+} from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { PageHeader } from "@/components/ui/page-header";
+import { FeedbackAlert } from "@/components/ui/feedback-alert";
+import { EmptyState } from "@/components/ui/empty-state";
 
 const CREDENTIAL_TYPES: { value: CredentialType; label: string; icon: typeof Key }[] = [
   { value: "USERNAME_PASSWORD", label: "Username & Password", icon: User },
@@ -131,35 +143,19 @@ export default function CredentialsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-foreground flex items-center gap-2">
-            <KeyRound className="h-6 w-6" />
-            Credentials
-          </h2>
-          <p className="text-sm text-muted-foreground mt-1">
-            {credentials.length} credential{credentials.length !== 1 ? "s" : ""} stored
-          </p>
-        </div>
+      <PageHeader
+        title="Credentials"
+        description={`${credentials.length} credential${credentials.length !== 1 ? "s" : ""} stored`}
+        icon={KeyRound}
+      >
         <Button className="gap-2" onClick={() => setShowCreate(!showCreate)}>
           <Plus className="h-4 w-4" />
           Add Credential
         </Button>
-      </div>
+      </PageHeader>
 
-      {/* Feedback */}
-      {successMsg && (
-        <div className="flex items-center gap-2 text-sm font-medium text-green-600 dark:text-green-400 px-4 py-2.5 rounded-lg bg-green-500/10 border border-green-500/20">
-          <Check className="h-4 w-4" /> {successMsg}
-        </div>
-      )}
-      {error && (
-        <div className="flex items-center gap-2 text-sm font-medium text-destructive px-4 py-2.5 rounded-lg bg-destructive/10 border border-destructive/20">
-          <AlertTriangle className="h-4 w-4" /> {error}
-          <button onClick={() => setError(null)} className="ml-auto"><X className="h-3 w-3" /></button>
-        </div>
-      )}
+      <FeedbackAlert message={successMsg} type="success" />
+      <FeedbackAlert message={error} type="error" onClose={() => setError(null)} />
 
       {/* Create form */}
       {showCreate && (
@@ -248,49 +244,46 @@ export default function CredentialsPage() {
       {isLoading ? (
         <div className="flex items-center justify-center h-40 text-muted-foreground">Loading...</div>
       ) : credentials.length === 0 && !showCreate ? (
-        <div className="border rounded-xl bg-card flex flex-col items-center justify-center py-20 text-center">
-          <KeyRound className="h-12 w-12 text-muted-foreground/30 mb-4" />
-          <h3 className="text-lg font-semibold text-foreground mb-1">No credentials yet</h3>
-          <p className="text-sm text-muted-foreground mb-6 max-w-md">
-            Store credentials securely to use in your pipelines — passwords, tokens, SSH keys.
-          </p>
-          <Button className="gap-2" onClick={() => setShowCreate(true)}>
-            <Plus className="h-4 w-4" /> Add Credential
-          </Button>
-        </div>
+        <EmptyState
+          icon={KeyRound}
+          title="No credentials yet"
+          description="Store credentials securely to use in your pipelines — passwords, tokens, SSH keys."
+          actionLabel="Add Credential"
+          onAction={() => setShowCreate(true)}
+        />
       ) : credentials.length > 0 ? (
         <div className="border rounded-xl overflow-hidden bg-card">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b bg-muted/30">
-                <th className="text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider px-4 py-3">Name</th>
-                <th className="text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider px-4 py-3">Type</th>
-                <th className="text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider px-4 py-3 hidden md:table-cell">Description</th>
-                <th className="text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider px-4 py-3 hidden md:table-cell">Created</th>
-                <th className="text-right text-xs font-semibold text-muted-foreground uppercase tracking-wider px-4 py-3">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-muted/30">
+                <TableHead className="px-4 py-3">Name</TableHead>
+                <TableHead className="px-4 py-3">Type</TableHead>
+                <TableHead className="px-4 py-3 hidden md:table-cell">Description</TableHead>
+                <TableHead className="px-4 py-3 hidden md:table-cell">Created</TableHead>
+                <TableHead className="px-4 py-3 text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {credentials.map((cred) => (
-                <tr key={cred.id} className="hover:bg-muted/20 transition-colors">
-                  <td className="px-4 py-3">
+                <TableRow key={cred.id}>
+                  <TableCell className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <KeyRound className="h-4 w-4 text-muted-foreground shrink-0" />
                       <span className="text-sm font-medium text-foreground">{cred.name}</span>
                     </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={`inline-flex items-center text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${CREDENTIAL_TYPE_COLORS[cred.type] || ""}`}>
+                  </TableCell>
+                  <TableCell className="px-4 py-3">
+                    <Badge variant="outline" className={CREDENTIAL_TYPE_COLORS[cred.type] || ""}>
                       {CREDENTIAL_TYPE_LABELS[cred.type]}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 hidden md:table-cell">
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="px-4 py-3 hidden md:table-cell">
                     <span className="text-xs text-muted-foreground truncate max-w-[200px] block">{cred.description || "—"}</span>
-                  </td>
-                  <td className="px-4 py-3 hidden md:table-cell">
+                  </TableCell>
+                  <TableCell className="px-4 py-3 hidden md:table-cell">
                     <span className="text-xs text-muted-foreground">{formatDate(cred.createdAt)}</span>
-                  </td>
-                  <td className="px-4 py-3 text-right">
+                  </TableCell>
+                  <TableCell className="px-4 py-3 text-right">
                     {deleteConfirm === cred.id ? (
                       <div className="inline-flex items-center gap-2">
                         <span className="text-xs text-destructive">Delete?</span>
@@ -298,18 +291,20 @@ export default function CredentialsPage() {
                         <Button size="sm" variant="ghost" className="h-7 text-xs px-2" onClick={() => setDeleteConfirm(null)}>No</Button>
                       </div>
                     ) : (
-                      <button
+                      <Button
+                        variant="ghost"
+                        size="icon"
                         onClick={() => setDeleteConfirm(cred.id)}
-                        className="p-2 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                        className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
                       >
                         <Trash2 className="h-4 w-4" />
-                      </button>
+                      </Button>
                     )}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       ) : null}
     </div>

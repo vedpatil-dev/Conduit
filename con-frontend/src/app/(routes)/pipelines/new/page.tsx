@@ -30,6 +30,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { PageHeader } from "@/components/ui/page-header";
+import { FeedbackAlert } from "@/components/ui/feedback-alert";
 
 const DEFINITION_OPTIONS: { value: DefinitionType; label: string; desc: string; icon: typeof FileCode2 }[] = [
   { value: "CONDUIT_FILE", label: "ConduitFile", desc: "Read pipeline from a ConduitFile in your repo (like Jenkinsfile)", icon: FileCode2 },
@@ -126,30 +128,14 @@ export default function NewPipelinePage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center gap-3">
-        <button
-          onClick={() => router.push("/pipelines")}
-          className="p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        <div>
-          <h2 className="text-2xl font-bold text-foreground flex items-center gap-2">
-            <GitMerge className="h-6 w-6" />
-            New Pipeline
-          </h2>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Configure a CI/CD pipeline for your project.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="New Pipeline"
+        description="Configure a CI/CD pipeline for your project."
+        icon={GitMerge}
+        onBack={() => router.push("/pipelines")}
+      />
 
-      {error && (
-        <div className="flex items-center gap-2 text-sm font-medium text-destructive px-4 py-2.5 rounded-lg bg-destructive/10 border border-destructive/20">
-          <AlertTriangle className="h-4 w-4" /> {error}
-        </div>
-      )}
+      <FeedbackAlert message={error} type="error" onClose={() => setError(null)} />
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Basic Info */}

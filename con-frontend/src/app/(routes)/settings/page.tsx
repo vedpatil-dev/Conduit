@@ -7,22 +7,20 @@ import { Settings, User, Lock, Check, AlertTriangle, Shield } from "lucide-react
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
+import { PageHeader } from "@/components/ui/page-header";
+import { FeedbackAlert } from "@/components/ui/feedback-alert";
+import { PasswordRequirements } from "@/components/ui/password-requirements";
 
 export default function SettingsPage() {
   const user = useAuthStore((s) => s.user);
 
   return (
     <div className="max-w-2xl space-y-8">
-      {/* Header */}
-      <div>
-        <h2 className="text-2xl font-bold text-foreground flex items-center gap-2">
-          <Settings className="h-6 w-6" />
-          Settings
-        </h2>
-        <p className="text-sm text-muted-foreground mt-1">
-          Manage your profile and security settings.
-        </p>
-      </div>
+      <PageHeader
+        title="Settings"
+        description="Manage your profile and security settings."
+        icon={Settings}
+      />
 
       {/* Profile Card */}
       <div className="border rounded-xl p-6 bg-card space-y-4">
@@ -78,15 +76,7 @@ function ChangePasswordForm() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
-
-  const passwordChecks = [
-    { label: "8+ characters", met: newPassword.length >= 8 },
-    { label: "One uppercase letter", met: /[A-Z]/.test(newPassword) },
-    { label: "One number", met: /\d/.test(newPassword) },
-    { label: "One special character", met: /[!@#$%^&*()\-=_+[\]{}|;:,.<>?]/.test(newPassword) },
-  ];
-
-  const allMet = passwordChecks.every(c => c.met);
+  const [isPasswordValid, setIsPasswordValid] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,7 +88,7 @@ function ChangePasswordForm() {
       return;
     }
 
-    if (!allMet) {
+    if (!isPasswordValid) {
       setError("Password does not meet requirements");
       return;
     }
@@ -124,16 +114,8 @@ function ChangePasswordForm() {
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4 w-full">
-      {success && (
-        <div className="flex items-center gap-2 text-sm font-medium text-green-600 dark:text-green-400 px-3 py-2 rounded-lg bg-green-500/10 border border-green-500/20">
-          <Check className="h-4 w-4" /> Password changed successfully
-        </div>
-      )}
-      {error && (
-        <div className="flex items-center gap-2 text-sm font-medium text-destructive px-3 py-2 rounded-lg bg-destructive/10 border border-destructive/20">
-          <AlertTriangle className="h-4 w-4" /> {error}
-        </div>
-      )}
+      <FeedbackAlert message={success ? "Password changed successfully" : null} type="success" />
+      <FeedbackAlert message={error} type="error" onClose={() => setError(null)} />
 
       <div className="flex flex-col gap-2">
         <label className="text-sm font-medium text-foreground">Current Password</label>
@@ -154,19 +136,7 @@ function ChangePasswordForm() {
           className="h-10"
         />
         
-        {/* Real-time validation list */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 mt-1 p-3 rounded-lg bg-muted/30 border border-muted/50">
-          {passwordChecks.map((check, idx) => (
-            <div key={idx} className="flex items-center gap-2">
-              <div className={`flex items-center justify-center h-4 w-4 rounded-full border transition-colors ${check.met ? "bg-green-500 border-green-500" : "border-muted-foreground/30"}`}>
-                {check.met && <Check className="h-2.5 w-2.5 text-white" />}
-              </div>
-              <span className={`text-[11px] font-medium transition-colors ${check.met ? "text-green-600 dark:text-green-400" : "text-muted-foreground"}`}>
-                {check.label}
-              </span>
-            </div>
-          ))}
-        </div>
+        <PasswordRequirements value={newPassword} onValidChange={setIsPasswordValid} />
       </div>
 
       <div className="flex flex-col gap-2">
@@ -179,7 +149,7 @@ function ChangePasswordForm() {
         />
       </div>
 
-      <Button type="submit" disabled={isLoading || (newPassword.length > 0 && !allMet)} className="mt-2 w-fit gap-2">
+      <Button type="submit" disabled={isLoading || (newPassword.length > 0 && !isPasswordValid)} className="mt-2 w-fit gap-2">
         <Lock className="h-4 w-4" />
         {isLoading ? "Changing..." : "Change Password"}
       </Button>
