@@ -1,0 +1,18 @@
+spring:
+  application:
+    name: conduit
+
+server:
+  port: ${conduit.port:8080}
+
+conduit:
+  mode: local
+  data-dir: "${user.home}/.conduit"
+  port: 8080
+  # Allowed CORS origins
+  allowed-origins: "${CONDUIT_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}"
+
+logging:
+  level:
+    root: INFO
+    com.conduit: INFO

@@ -1,0 +1,29 @@
+services:
+  conduit-backend:
+    container_name: conduit-backend
+    build:
+      context: ./con-bakcend
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_PROFILES_ACTIVE=prod
+    networks:
+      - conduit-net
+
+  conduit-frontend:
+    container_name: conduit-frontend
+    build:
+      context: ./con-frontend
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+
+    depends_on:
+      - conduit-backend
+    networks:
+      - conduit-net
+
+networks:
+  conduit-net:
+    driver: bridge
