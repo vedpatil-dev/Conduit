@@ -1,0 +1,6 @@
+# Exclude local Maven target output, env files, and git metadata from the backend Docker context.
+# Speeds up Docker context transfer and avoids baking host .env files into the image.
+target
+.env
+.env.*
+.git

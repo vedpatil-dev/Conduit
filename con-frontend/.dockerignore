@@ -1,0 +1,9 @@
+# Exclude local dependencies, Next.js build outputs, and env files from the Docker build context.
+# Prevents transferring 870MB+ of node_modules and keeps host .env.local secrets out of container layers.
+node_modules
+.next
+.env
+.env.*
+*.tsbuildinfo
+coverage
+.git
