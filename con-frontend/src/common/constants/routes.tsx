@@ -1,21 +1,19 @@
-import { Blocks, GitMerge, KeyRound, LayoutDashboard, PlayCircle, Settings, Users } from "lucide-react";
+import { GitMerge, KeyRound, LayoutDashboard, Settings, Users } from "lucide-react";
 
+// Remove unimplemented /runs and /integrations entries so navigation contains no dead 404 routes.
+// Sidebar and Topbar page title lookups stay consistent with existing App Router pages.
 export const pageRoutes = {
     "Dashboard": "/dashboard",
     "Pipelines": "/pipelines",
-    "Runs": "/runs",
-    "Integrations": "/integrations",
     "Team": "/team",
     "Settings": "/settings",
     "Credentials": "/credentials",
     "Login": "/login",
-}
+};
 
 export const MAIN_LINKS = [
   { name: "Dashboard", href: pageRoutes["Dashboard"] || "/", icon: LayoutDashboard },
   { name: "Pipelines", href: pageRoutes["Pipelines"] || "/pipelines", icon: GitMerge },
-  { name: "Runs", href: pageRoutes["Runs"] || "/runs", icon: PlayCircle },
-  { name: "Integrations", href: pageRoutes["Integrations"] || "/integrations", icon: Blocks },
 ];
 
 export const WORKSPACE_LINKS = [

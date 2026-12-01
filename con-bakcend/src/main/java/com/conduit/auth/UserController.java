@@ -1,6 +1,7 @@
 package com.conduit.auth;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
@@ -57,12 +58,11 @@ public class UserController {
     /**
      * GET /api/users — list all users (admin/manager only).
      */
+    // Delegate role enforcement to Spring Security @PreAuthorize instead of duplicating manual hasRole helpers per controller.
+    // Standardizes HTTP 403 authorization behavior across all endpoints.
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @GetMapping
-    public ResponseEntity<?> listUsers(Authentication auth) {
-        if (!hasRole(auth, "ADMIN", "MANAGER")) {
-            return ResponseEntity.status(403).body(Map.of("error", "Insufficient permissions"));
-        }
-
+    public ResponseEntity<?> listUsers() {
         List<User> users = authService.listUsers();
         List<UserDTO> dtoList = users.stream()
                 .map(UserDTO::new)
@@ -74,12 +74,9 @@ public class UserController {
     /**
      * POST /api/users — create a new user (admin only).
      */
+    @PreAuthorize("hasRole('ADMIN')")
     @PostMapping
-    public ResponseEntity<?> createUser(@RequestBody Map<String, String> body, Authentication auth) {
-        if (!hasRole(auth, "ADMIN")) {
-            return ResponseEntity.status(403).body(Map.of("error", "Only admins can create users"));
-        }
-
+    public ResponseEntity<?> createUser(@RequestBody Map<String, String> body) {
         String username = body.get("username");
         String email = body.get("email");
         String password = body.get("password");
@@ -103,20 +100,22 @@ public class UserController {
     /**
      * PUT /api/users/{id}/role — update user role (admin only).
      */
+    @PreAuthorize("hasRole('ADMIN')")
     @PutMapping("/{id}/role")
-    public ResponseEntity<?> updateRole(@PathVariable String id, @RequestBody Map<String, String> body, Authentication auth) {
-        if (!hasRole(auth, "ADMIN")) {
-            return ResponseEntity.status(403).body(Map.of("error", "Only admins can change roles"));
-        }
-
+    public ResponseEntity<?> updateRole(
+            @PathVariable String id,
+            @RequestBody Map<String, String> body,
+            Authentication auth
+    ) {
         String roleStr = body.get("role");
         if (roleStr == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "role is required"));
         }
 
+        String requestingUserId = (String) auth.getPrincipal();
         try {
             Role role = Role.valueOf(roleStr.toUpperCase());
-            User updated = authService.updateUserRole(id, role);
+            User updated = authService.updateUserRole(id, role, requestingUserId);
             return ResponseEntity.ok(new UserDTO(updated));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", "Invalid role: " + roleStr));
@@ -128,12 +127,9 @@ public class UserController {
     /**
      * DELETE /api/users/{id} — delete user (admin only).
      */
+    @PreAuthorize("hasRole('ADMIN')")
     @DeleteMapping("/{id}")
     public ResponseEntity<?> deleteUser(@PathVariable String id, Authentication auth) {
-        if (!hasRole(auth, "ADMIN")) {
-            return ResponseEntity.status(403).body(Map.of("error", "Only admins can delete users"));
-        }
-
         String requestingUserId = (String) auth.getPrincipal();
         try {
             authService.deleteUser(id, requestingUserId);
@@ -141,17 +137,5 @@ public class UserController {
         } catch (AuthService.AuthException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
-    }
-
-    // --- Helpers ---
-
-    private boolean hasRole(Authentication auth, String... roles) {
-        return auth.getAuthorities().stream()
-                .anyMatch(a -> {
-                    for (String role : roles) {
-                        if (a.getAuthority().equals("ROLE_" + role)) return true;
-                    }
-                    return false;
-                });
     }
 }

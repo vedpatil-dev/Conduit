@@ -1,8 +1,10 @@
 package com.conduit.config;
 
 import com.conduit.auth.JwtAuthFilter;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -21,6 +23,9 @@ import java.util.List;
  */
 @Configuration
 @EnableWebSecurity
+// Enable method-level @PreAuthorize checks so controller endpoints enforce RBAC consistently without duplicated hasRole helpers.
+// Unauthenticated requests explicitly receive HTTP 401 JSON so the frontend refresh-and-retry interceptor triggers reliably.
+@EnableMethodSecurity
 public class SecurityConfig {
 
     private final JwtAuthFilter jwtAuthFilter;
@@ -43,6 +48,13 @@ public class SecurityConfig {
                 .requestMatchers("/api/webhooks/**").permitAll()
                 .anyRequest().authenticated()
             )
+            // Return HTTP 401 instead of Spring's default 403 when an anonymous request hits a protected endpoint.
+            // Ensures client callers distinguish missing/expired authentication (401) from insufficient role permissions (403).
+            .exceptionHandling(ex -> ex.authenticationEntryPoint((req, res, authEx) -> {
+                res.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                res.setContentType("application/json");
+                res.getWriter().write("{\"error\":\"Authentication required\"}");
+            }))
             .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

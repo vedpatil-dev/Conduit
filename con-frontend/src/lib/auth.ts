@@ -1,4 +1,4 @@
-import { apiFetch, setAccessToken, clearAccessToken } from "./api";
+import { apiFetch, setAccessToken, clearAccessToken, notifyAuthChange } from "./api";
 
 export interface AuthUser {
   id: string;
@@ -29,7 +29,10 @@ export async function login(request: LoginRequest): Promise<AuthResponse> {
     body: request,
   });
 
+  // Store the access token in memory and broadcast sign-in to sibling tabs without touching localStorage.
+  // Keeps bearer tokens hidden from XSS storage reads while syncing open tabs.
   setAccessToken(data.accessToken);
+  notifyAuthChange("login");
   return data;
 }
 
@@ -54,5 +57,8 @@ export async function logout(): Promise<void> {
   } catch {
     // Ignore — we clear local state regardless
   }
+  // Clear in-memory access token and notify sibling tabs to sign out immediately.
+  // Prevents other open tabs from continuing with stale UI state after logout.
   clearAccessToken();
+  notifyAuthChange("logout");
 }

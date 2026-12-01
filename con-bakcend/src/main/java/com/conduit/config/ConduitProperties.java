@@ -27,6 +27,11 @@ public class ConduitProperties {
     /** List of allowed CORS origins. Defaults to http://localhost:3000 in dev. */
     private java.util.List<String> allowedOrigins = java.util.Collections.singletonList("http://localhost:3000");
 
+    // Allow operators to explicitly control cookie Secure flag or derive it from request HTTPS status, and cap pipeline step execution time.
+    // Plain HTTP LAN deployments can function when CONDUIT_COOKIE_SECURE=false while hung build commands cannot hang executor threads indefinitely.
+    private Boolean cookieSecure;
+    private long stepTimeoutSeconds = 1800;
+
     // --- Getters & Setters ---
 
     public String getMode() {
@@ -76,11 +81,9 @@ public class ConduitProperties {
     public java.util.List<String> getAllowedOrigins() { return allowedOrigins; }
     public void setAllowedOrigins(java.util.List<String> allowedOrigins) { this.allowedOrigins = allowedOrigins; }
 
-    public boolean isLocalMode() {
-        return "local".equalsIgnoreCase(mode);
-    }
+    public Boolean getCookieSecure() { return cookieSecure; }
+    public void setCookieSecure(Boolean cookieSecure) { this.cookieSecure = cookieSecure; }
 
-    public boolean isServerMode() {
-        return "server".equalsIgnoreCase(mode);
-    }
+    public long getStepTimeoutSeconds() { return stepTimeoutSeconds; }
+    public void setStepTimeoutSeconds(long stepTimeoutSeconds) { this.stepTimeoutSeconds = stepTimeoutSeconds; }
 }

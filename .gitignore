@@ -1,3 +1,9 @@
+# Generated runner scripts and environment files must stay untracked so secrets and host paths never enter git.
+# Adding them here keeps local setups working while blocking accidental commits.
 .vscode
 /build
 /dist
+start.sh
+.env
+.env.*
+!*.env.example

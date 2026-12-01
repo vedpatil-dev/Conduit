@@ -92,7 +92,6 @@ export default function PipelineDetailPage() {
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [isTriggering, setIsTriggering] = useState(false);
-  const [showActions, setShowActions] = useState(false); // State to control dropdown visibility
 
   // Queries
   const { data: pipeline = null, isLoading: isPipelineLoading, error: pipelineError } = useQuery({
@@ -312,7 +311,9 @@ export default function PipelineDetailPage() {
 
       {!isEditing ? (
         /* --- VIEW MODE --- */
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        // Match the 3-column grid to the lg:col-span-2 right pane so configuration and execution history render side-by-side.
+        // Avoids wrapping the right column onto a second row on large viewports.
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Left: Config */}
           <div className="space-y-6">
             <div className="border rounded-xl p-5 bg-card space-y-3">
@@ -389,7 +390,9 @@ export default function PipelineDetailPage() {
                   <div className="text-center py-8 text-muted-foreground text-sm">No build steps defined.</div>
                 ) : (
                   <div className="space-y-2">
-                    {pipeline.buildSteps
+                    {/* Clone buildSteps before sorting so React Query cache data is never mutated during render. */}
+                    {/* Keeps cached pipeline state immutable across re-renders and optimistic updates. */}
+                    {[...pipeline.buildSteps]
                       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
                       .map((step, index) => (
                         <div key={step.id || index} className="flex items-center gap-3 p-3 rounded-lg border bg-muted/20">
@@ -410,7 +413,9 @@ export default function PipelineDetailPage() {
               <div className="border rounded-xl p-5 bg-card space-y-3">
                 <h3 className="text-sm font-semibold text-foreground flex items-center gap-2 uppercase tracking-wider"><Layers className="h-4 w-4" /> Stages ({pipeline.stages.length})</h3>
                 <div className="space-y-2">
-                  {pipeline.stages.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((stage, index) => (
+                  {/* Clone stages before sorting so React Query cache objects remain immutable during render. */}
+                  {/* Prevents subtle state mutation bugs when switching between view and edit modes. */}
+                  {[...pipeline.stages].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((stage, index) => (
                     <div key={stage.id || index} className="flex items-center gap-3 p-3 rounded-lg border bg-muted/20">
                       <div className="flex items-center justify-center h-7 w-7 rounded-full bg-primary/10 text-primary text-xs font-bold shrink-0">{index + 1}</div>
                       <div className="flex-1 min-w-0">

@@ -6,7 +6,9 @@ import { Eye, EyeOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "./input";
 
-interface PasswordInputProps extends React.ComponentProps<typeof Input> {}
+// Use a type alias rather than an empty interface extension to satisfy @typescript-eslint/no-empty-object-type.
+// Preserves full InputHTMLAttributes typing for PasswordInput callers.
+type PasswordInputProps = React.ComponentProps<typeof Input>;
 
 const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
   ({ className, ...props }, ref) => {

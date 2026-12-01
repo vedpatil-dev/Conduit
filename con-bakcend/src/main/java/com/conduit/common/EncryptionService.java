@@ -6,22 +6,26 @@ import org.springframework.stereotype.Service;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
-import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import java.security.SecureRandom;
 import java.util.Base64;
 
 /**
- * AES-256 CBC encryption/decryption service.
+ * AES-256 GCM authenticated encryption/decryption service.
  * <p>
- * Ciphertext format: base64( IV (16 bytes) + encrypted_data )
+ * Ciphertext format: base64( IV (12 bytes) + encrypted_data_with_tag )
  */
 @Service
 public class EncryptionService {
 
     private static final String ALGORITHM = "AES";
-    private static final String TRANSFORMATION = "AES/CBC/PKCS5Padding";
-    private static final int IV_LENGTH = 16;
+    // Use AES-GCM with a 12-byte IV and 128-bit authentication tag instead of unauthenticated CBC to prevent ciphertext tampering and padding-oracle attacks.
+    // All encrypted payloads now carry integrity verification and fail fast on modification or truncation.
+    private static final String TRANSFORMATION = "AES/GCM/NoPadding";
+    private static final int IV_LENGTH = 12;
+    private static final int GCM_TAG_BITS = 128;
+    private static final int GCM_TAG_BYTES = GCM_TAG_BITS / 8;
     private static final int KEY_LENGTH = 256;
 
     private final ConduitProperties properties;
@@ -52,16 +56,18 @@ public class EncryptionService {
     }
 
     /**
-     * Encrypt with a specific key (used for double-encryption with pipeline-derived keys).
+     * Encrypt with a specific key using authenticated AES-GCM.
      */
     public String encrypt(String plaintext, SecretKeySpec keySpec) {
+        // Initialize GCM with a fresh 12-byte random IV and 128-bit tag so identical plaintexts produce distinct authenticated ciphertexts.
+        // Callers receive tamper-evident base64 payloads safe for persistence at rest.
         try {
             byte[] iv = new byte[IV_LENGTH];
             secureRandom.nextBytes(iv);
-            IvParameterSpec ivSpec = new IvParameterSpec(iv);
+            GCMParameterSpec gcmSpec = new GCMParameterSpec(GCM_TAG_BITS, iv);
 
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, keySpec, ivSpec);
+            cipher.init(Cipher.ENCRYPT_MODE, keySpec, gcmSpec);
             byte[] encrypted = cipher.doFinal(plaintext.getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
             // Prepend IV to ciphertext
@@ -76,24 +82,34 @@ public class EncryptionService {
     }
 
     /**
-     * Decrypt with a specific key.
+     * Decrypt with a specific key and verify the GCM authentication tag.
      */
     public String decrypt(String ciphertext, SecretKeySpec keySpec) {
+        // Reject null or short payloads before array slicing so corrupted or truncated inputs fail clearly instead of throwing low-level array errors.
+        // Verifying the GCM tag guarantees any modified ciphertext is rejected before plaintext is returned.
         try {
+            if (ciphertext == null || ciphertext.isBlank()) {
+                throw new IllegalArgumentException("Ciphertext must not be empty");
+            }
             byte[] combined = Base64.getDecoder().decode(ciphertext);
+            if (combined.length <= IV_LENGTH + GCM_TAG_BYTES) {
+                throw new IllegalArgumentException("Ciphertext is too short to contain IV and authentication tag");
+            }
 
             byte[] iv = new byte[IV_LENGTH];
             System.arraycopy(combined, 0, iv, 0, IV_LENGTH);
-            IvParameterSpec ivSpec = new IvParameterSpec(iv);
+            GCMParameterSpec gcmSpec = new GCMParameterSpec(GCM_TAG_BITS, iv);
 
             byte[] encrypted = new byte[combined.length - IV_LENGTH];
             System.arraycopy(combined, IV_LENGTH, encrypted, 0, encrypted.length);
 
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.DECRYPT_MODE, keySpec, ivSpec);
+            cipher.init(Cipher.DECRYPT_MODE, keySpec, gcmSpec);
             byte[] decrypted = cipher.doFinal(encrypted);
 
             return new String(decrypted, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (Exception e) {
             throw new RuntimeException("Decryption failed", e);
         }

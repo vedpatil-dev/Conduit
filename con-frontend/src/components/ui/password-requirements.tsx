@@ -2,6 +2,7 @@
 
 import React, { useEffect } from "react";
 import { Check } from "lucide-react";
+import { checkPasswordRules } from "@/lib/users";
 
 interface PasswordRequirementsProps {
   value: string;
@@ -12,13 +13,9 @@ export function PasswordRequirements({
   value,
   onValidChange,
 }: PasswordRequirementsProps) {
-  const passwordChecks = [
-    { label: "8+ characters", met: value.length >= 8 },
-    { label: "One uppercase letter", met: /[A-Z]/.test(value) },
-    { label: "One number", met: /\d/.test(value) },
-    { label: "One special character", met: /[!@#$%^&*()\-=_+[\]{}|;:,.<>?]/.test(value) },
-  ];
-
+  // Reuse shared policy rules from lib/users instead of duplicating regex checks in the UI component.
+  // Guarantees live visual feedback always matches client and server validation.
+  const passwordChecks = checkPasswordRules(value);
   const allMet = passwordChecks.every((c) => c.met);
 
   useEffect(() => {

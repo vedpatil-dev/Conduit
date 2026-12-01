@@ -34,7 +34,9 @@ export interface Pipeline {
   stages: Stage[];
   trigger: "MANUAL" | "WEBHOOK" | "CRON";
   cronExpression?: string;
-  status: "ACTIVE" | "PAUSED" | "DRAFT";
+  // Include RUNNING alongside ACTIVE/PAUSED/DRAFT to match backend PipelineStatus transitions during execution.
+  // Ensures TypeScript callers handle live running pipeline states accurately.
+  status: "ACTIVE" | "PAUSED" | "DRAFT" | "RUNNING";
   credentialIds: string[];
   createdBy: string;
   createdAt: string;

@@ -1,8 +1,11 @@
 package com.conduit.auth;
 
+import com.conduit.config.ConduitProperties;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,10 +23,12 @@ public class AuthController {
 
     private final AuthService authService;
     private final JwtService jwtService;
+    private final ConduitProperties properties;
 
-    public AuthController(AuthService authService, JwtService jwtService) {
+    public AuthController(AuthService authService, JwtService jwtService, ConduitProperties properties) {
         this.authService = authService;
         this.jwtService = jwtService;
+        this.properties = properties;
     }
 
     /**
@@ -32,12 +37,16 @@ public class AuthController {
      * token in HttpOnly cookie.
      */
     @PostMapping("/login")
-    public ResponseEntity<?> login(@RequestBody AuthRequest request, HttpServletResponse response) {
+    public ResponseEntity<?> login(
+            @RequestBody AuthRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse response
+    ) {
         try {
             AuthService.AuthResult result = authService.login(request);
 
             // Set refresh token as HttpOnly cookie
-            setRefreshCookie(response, result.getRefreshToken(), result.isRememberMe());
+            setRefreshCookie(httpRequest, response, result.getRefreshToken(), result.isRememberMe());
 
             AuthResponse body = new AuthResponse(
                     result.getAccessToken(),
@@ -52,10 +61,10 @@ public class AuthController {
 
     /**
      * POST /api/auth/refresh
-     * Issue a new access token using the refresh token from HttpOnly cookie.
+     * Issue a new access token and rotate the refresh token cookie.
      */
     @PostMapping("/refresh")
-    public ResponseEntity<?> refresh(HttpServletRequest request) {
+    public ResponseEntity<?> refresh(HttpServletRequest request, HttpServletResponse response) {
         String refreshToken = extractRefreshCookie(request);
         if (refreshToken == null) {
             return ResponseEntity.status(401).body(Map.of("error", "No refresh token"));
@@ -64,6 +73,10 @@ public class AuthController {
         try {
             AuthService.AuthResult result = authService.refresh(refreshToken);
 
+            // Issue the newly rotated refresh token in the HttpOnly cookie so the revoked old token cannot be reused.
+            // Keeps active sessions alive while limiting replay windows if a cookie is leaked.
+            setRefreshCookie(request, response, result.getRefreshToken(), result.isRememberMe());
+
             AuthResponse body = new AuthResponse(
                     result.getAccessToken(),
                     jwtService.getAccessTokenExpiresIn(),
@@ -71,6 +84,7 @@ public class AuthController {
 
             return ResponseEntity.ok(body);
         } catch (AuthService.AuthException e) {
+            clearRefreshCookie(request, response);
             return ResponseEntity.status(401).body(Map.of("error", e.getMessage()));
         }
     }
@@ -87,37 +101,43 @@ public class AuthController {
         }
 
         // Clear the cookie
-        clearRefreshCookie(response);
+        clearRefreshCookie(request, response);
 
         return ResponseEntity.ok(Map.of("message", "Logged out successfully"));
     }
 
     // --- Cookie helpers ---
 
-    private void setRefreshCookie(HttpServletResponse response, String token, boolean rememberMe) {
+    private void setRefreshCookie(HttpServletRequest request, HttpServletResponse response, String token, boolean rememberMe) {
         Duration maxAge = jwtService.getRefreshTokenDuration(rememberMe);
-        
-        org.springframework.http.ResponseCookie cookie = org.springframework.http.ResponseCookie.from(REFRESH_TOKEN_COOKIE, token)
+
+        // Derive the cookie Secure attribute from explicit config or request HTTPS status instead of hardcoding true.
+        // Plain HTTP LAN/Docker setups can authenticate when cookieSecure=false while TLS deployments still enforce Secure cookies.
+        boolean secure = properties.getCookieSecure() != null ? properties.getCookieSecure() : request.isSecure();
+
+        ResponseCookie cookie = ResponseCookie.from(REFRESH_TOKEN_COOKIE, token)
                 .httpOnly(true)
-                .secure(true) 
+                .secure(secure)
                 .path("/api/auth")
                 .maxAge(maxAge)
                 .sameSite("Strict")
                 .build();
-        
-        response.addHeader(org.springframework.http.HttpHeaders.SET_COOKIE, cookie.toString());
+
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
     }
 
-    private void clearRefreshCookie(HttpServletResponse response) {
-        org.springframework.http.ResponseCookie cookie = org.springframework.http.ResponseCookie.from(REFRESH_TOKEN_COOKIE, "")
+    private void clearRefreshCookie(HttpServletRequest request, HttpServletResponse response) {
+        boolean secure = properties.getCookieSecure() != null ? properties.getCookieSecure() : request.isSecure();
+
+        ResponseCookie cookie = ResponseCookie.from(REFRESH_TOKEN_COOKIE, "")
                 .httpOnly(true)
-                .secure(true)
+                .secure(secure)
                 .path("/api/auth")
                 .maxAge(0)
                 .sameSite("Strict")
                 .build();
-        
-        response.addHeader(org.springframework.http.HttpHeaders.SET_COOKIE, cookie.toString());
+
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
     }
 
     private String extractRefreshCookie(HttpServletRequest request) {

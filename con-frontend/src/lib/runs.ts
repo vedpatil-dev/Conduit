@@ -55,8 +55,18 @@ export async function triggerPipeline(pipelineId: string): Promise<Run> {
 }
 
 export async function listRuns(pipelineId?: string): Promise<Run[]> {
-  const query = pipelineId ? `?pipelineId=${pipelineId}` : "";
+  // URL-encode pipelineId so special characters cannot corrupt query parameter parsing.
+  // Keeps filtered run queries well-formed for all pipeline IDs.
+  const query = pipelineId ? `?pipelineId=${encodeURIComponent(pipelineId)}` : "";
   return apiFetch<Run[]>(`/api/runs${query}`);
+}
+
+export async function createRunStreamTicket(runId: string): Promise<{ ticket: string }> {
+  // Obtain a single-use short-lived SSE ticket via authenticated POST so EventSource never puts a JWT in its URL.
+  // Returns the ticket token scoped to the target run stream.
+  return apiFetch<{ ticket: string }>(`/api/runs/${encodeURIComponent(runId)}/stream-ticket`, {
+    method: "POST",
+  });
 }
 
 export async function getRun(id: string): Promise<Run> {

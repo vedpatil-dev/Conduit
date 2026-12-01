@@ -6,7 +6,7 @@ WORKDIR /app
 COPY .mvn/ .mvn
 COPY mvnw pom.xml ./
 RUN chmod +x mvnw
-RUN yum install -y tar gzip
+RUN yum install -y tar gzip && yum clean all
 
 # Resolve dependencies
 RUN ./mvnw dependency:go-offline
@@ -19,8 +19,17 @@ RUN ./mvnw clean package -DskipTests
 FROM amazoncorretto:21-alpine
 WORKDIR /app
 
-# Copy the built jar
-COPY --from=builder /app/target/*.jar app.jar
+# Run the backend as a dedicated non-root user and prepare a persistent data directory.
+# Reduces container privilege surface and aligns permissions with the mounted Docker volume.
+RUN addgroup -S conduit && adduser -S conduit -G conduit \
+    && mkdir -p /home/conduit/.conduit \
+    && chown -R conduit:conduit /app /home/conduit/.conduit
+
+COPY --from=builder --chown=conduit:conduit /app/target/*.jar app.jar
+
+ENV CONDUIT_DATA_DIR=/home/conduit/.conduit
+
+USER conduit
 
 EXPOSE 8080
 

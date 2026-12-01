@@ -8,11 +8,16 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
+import org.yaml.snakeyaml.Yaml;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.EnumSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Creates the {@code ~/.conduit/} data directory structure on startup
@@ -36,13 +41,15 @@ public class DataDirectoryInitializer implements ApplicationRunner {
     public void run(ApplicationArguments args) throws Exception {
         Path root = Paths.get(properties.getDataDir());
 
-        // Create directory structure
-        createDirectory(root);
-        createDirectory(root.resolve("data"));
-        createDirectory(root.resolve("data/pipelines"));
-        createDirectory(root.resolve("data/runs"));
-        createDirectory(root.resolve("logs"));
-        createDirectory(root.resolve("extensions"));
+        // Restrict private runtime directories to the owner where supported so logs, pipelines, and workspaces are not world-readable.
+        // Enforcing 0700 permissions prevents local multi-user leakage of build artifacts and temp scripts.
+        createDirectory(root, true);
+        createDirectory(root.resolve("data"), true);
+        createDirectory(root.resolve("data/pipelines"), true);
+        createDirectory(root.resolve("data/runs"), true);
+        createDirectory(root.resolve("tmp"), true);
+        createDirectory(root.resolve("logs"), true);
+        createDirectory(root.resolve("extensions"), true);
 
         // Generate conduit.yml if missing
         Path configFile = root.resolve("conduit.yml");
@@ -60,10 +67,55 @@ public class DataDirectoryInitializer implements ApplicationRunner {
         log.info("Running in {} mode", properties.getMode());
     }
 
-    private void createDirectory(Path path) throws IOException {
+    private void createDirectory(Path path, boolean ownerOnly) throws IOException {
         if (!Files.exists(path)) {
             Files.createDirectories(path);
+            if (ownerOnly) {
+                applyOwnerOnlyDirPermissions(path);
+            }
             log.info("Created directory: {}", path);
+        }
+    }
+
+    /**
+     * Create a new file atomically with owner-only read/write permissions (0600 on POSIX).
+     */
+    public static void createOwnerOnlyFile(Path file) throws IOException {
+        // Apply 0600 permissions at file-creation time instead of chmodding after writing secrets so no TOCTOU window exposes key material.
+        // Non-POSIX filesystems fall back to explicit owner-only Java File flags after creation.
+        try {
+            Set<PosixFilePermission> perms = EnumSet.of(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE
+            );
+            Files.createFile(file, PosixFilePermissions.asFileAttribute(perms));
+        } catch (UnsupportedOperationException e) {
+            Files.createFile(file);
+            file.toFile().setReadable(false, false);
+            file.toFile().setWritable(false, false);
+            file.toFile().setReadable(true, true);
+            file.toFile().setWritable(true, true);
+        }
+    }
+
+    /**
+     * Restrict a directory to owner-only access (0700 on POSIX).
+     */
+    public static void applyOwnerOnlyDirPermissions(Path dir) throws IOException {
+        // Restrict sensitive directories to owner rwx so temporary scripts and database files stay isolated from other local users.
+        // Falls back cleanly on Windows where POSIX permission attributes are unsupported.
+        try {
+            Set<PosixFilePermission> perms = EnumSet.of(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE
+            );
+            Files.setPosixFilePermissions(dir, perms);
+        } catch (UnsupportedOperationException e) {
+            dir.toFile().setReadable(false, false);
+            dir.toFile().setWritable(false, false);
+            dir.toFile().setReadable(true, true);
+            dir.toFile().setWritable(true, true);
         }
     }
 
@@ -90,21 +142,10 @@ public class DataDirectoryInitializer implements ApplicationRunner {
                 properties.getPort()
         );
 
-        Files.writeString(configFile, yaml, StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE_NEW);
-
-        // Set secure file permissions (owner-only read/write)
-        try {
-            java.util.Set<java.nio.file.attribute.PosixFilePermission> perms = java.util.EnumSet.of(
-                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
-                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE
-            );
-            Files.setPosixFilePermissions(configFile, perms);
-        } catch (UnsupportedOperationException e) {
-            // Fallback for non-POSIX systems (like Windows)
-            configFile.toFile().setReadable(true, true);
-            configFile.toFile().setWritable(true, true);
-        }
+        // Create the file with 0600 permissions before writing secret material into it so keys are never readable by other users.
+        // TRUNCATE_EXISTING writes into the pre-secured file descriptor without recreating it with default umask.
+        createOwnerOnlyFile(configFile);
+        Files.writeString(configFile, yaml, StandardCharsets.UTF_8, StandardOpenOption.TRUNCATE_EXISTING);
 
         // Set on properties so they're available immediately
         properties.setSecretKey(secretKey);
@@ -114,27 +155,37 @@ public class DataDirectoryInitializer implements ApplicationRunner {
         log.info("Generated config file with new secret key and JWT keys: {}", configFile);
     }
 
+    @SuppressWarnings("unchecked")
     private void loadKeysFromConfig(Path configFile) {
+        // Parse conduit.yml using SnakeYAML instead of fragile line splitting so standard YAML formatting and indentation are respected.
+        // Loaded keys populate ConduitProperties when not already supplied by environment variables.
         try {
             String content = Files.readString(configFile, StandardCharsets.UTF_8);
-            for (String line : content.split("\n")) {
-                String trimmed = line.trim();
-                if (trimmed.startsWith("secret-key:") && isBlank(properties.getSecretKey())) {
-                    properties.setSecretKey(extractValue(trimmed, "secret-key:"));
-                } else if (trimmed.startsWith("jwt-private-key:") && isBlank(properties.getJwtPrivateKey())) {
-                    properties.setJwtPrivateKey(extractValue(trimmed, "jwt-private-key:"));
-                } else if (trimmed.startsWith("jwt-public-key:") && isBlank(properties.getJwtPublicKey())) {
-                    properties.setJwtPublicKey(extractValue(trimmed, "jwt-public-key:"));
-                }
+            Object parsed = new Yaml().load(content);
+            if (!(parsed instanceof Map<?, ?> rootMap)) {
+                return;
+            }
+            Object conduitObj = rootMap.get("conduit");
+            if (!(conduitObj instanceof Map<?, ?> conduitMap)) {
+                return;
+            }
+            Object secretKey = conduitMap.get("secret-key");
+            Object jwtPriv = conduitMap.get("jwt-private-key");
+            Object jwtPub = conduitMap.get("jwt-public-key");
+
+            if (isBlank(properties.getSecretKey()) && secretKey != null) {
+                properties.setSecretKey(secretKey.toString().trim());
+            }
+            if (isBlank(properties.getJwtPrivateKey()) && jwtPriv != null) {
+                properties.setJwtPrivateKey(jwtPriv.toString().trim());
+            }
+            if (isBlank(properties.getJwtPublicKey()) && jwtPub != null) {
+                properties.setJwtPublicKey(jwtPub.toString().trim());
             }
             log.info("Loaded keys from {}", configFile);
-        } catch (IOException e) {
+        } catch (Exception e) {
             log.warn("Failed to read config file: {}", e.getMessage());
         }
-    }
-
-    private static String extractValue(String line, String prefix) {
-        return line.substring(prefix.length()).trim();
     }
 
     private static boolean isBlank(String s) {

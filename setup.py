@@ -19,36 +19,62 @@ def create_setup():
         if folder_selected:
             folder_var.set(folder_selected)
 
+    def run_on_ui(fn):
+        # Marshal all Tkinter variable/widget updates onto the main event loop thread because Tkinter is not thread-safe.
+        # Prevents random Tcl/Tk crashes during background downloads and builds.
+        root.after(0, fn)
+
     def download_and_extract(url, extract_to, progress_var, label_var, desc):
-        label_var.set(f"Downloading {desc}...")
+        run_on_ui(lambda: label_var.set(f"Downloading {desc}..."))
 
         def reporthook(count, block_size, total_size):
             if total_size > 0:
-                percent = int(count * block_size * 100 / total_size)
-                progress_var.set(min(percent, 100))
-                root.update_idletasks()
+                percent = min(int(count * block_size * 100 / total_size), 100)
+                run_on_ui(lambda p=percent: progress_var.set(p))
 
         zip_path = os.path.join(extract_to, "temp.zip")
         urllib.request.urlretrieve(url, zip_path, reporthook)
 
-        label_var.set(f"Extracting {desc}...")
-        progress_var.set(0)
+        run_on_ui(lambda: (label_var.set(f"Extracting {desc}..."), progress_var.set(0)))
+        extract_root = os.path.abspath(extract_to)
         with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-            zip_ref.extractall(extract_to)
+            # Verify every archive member resolves inside the extraction directory before unpacking (Zip Slip guard).
+            # Blocks crafted archive entries with '..' or absolute paths from overwriting arbitrary host files.
+            for member in zip_ref.infolist():
+                target_path = os.path.abspath(os.path.join(extract_root, member.filename))
+                if not target_path.startswith(extract_root + os.sep) and target_path != extract_root:
+                    raise ValueError(f"Unsafe zip entry path: {member.filename}")
+            zip_ref.extractall(extract_root)
         os.remove(zip_path)
 
     def install_thread():
-        folder = folder_var.get()
-        frontend_port = frontend_port_var.get()
-        backend_port = backend_port_var.get()
+        folder = folder_var.get().strip()
+        frontend_port_str = frontend_port_var.get().strip()
+        backend_port_str = backend_port_var.get().strip()
         startup = startup_var.get()
 
         if not folder:
-            messagebox.showerror("Error", "Please select an installation folder")
-            btn_install.config(state=tk.NORMAL)
+            run_on_ui(lambda: (
+                messagebox.showerror("Error", "Please select an installation folder"),
+                btn_install.config(state=tk.NORMAL)
+            ))
             return
 
-        btn_install.config(state=tk.DISABLED)
+        # Validate ports strictly as integers in 1..65535 before interpolating into generated C# launcher code.
+        # Prevents malformed input or code injection into Launcher.cs.
+        try:
+            frontend_port = int(frontend_port_str)
+            backend_port = int(backend_port_str)
+            if not (1 <= frontend_port <= 65535 and 1 <= backend_port <= 65535):
+                raise ValueError()
+        except ValueError:
+            run_on_ui(lambda: (
+                messagebox.showerror("Error", "Ports must be integers between 1 and 65535"),
+                btn_install.config(state=tk.NORMAL)
+            ))
+            return
+
+        run_on_ui(lambda: btn_install.config(state=tk.DISABLED))
 
         try:
             os.makedirs(folder, exist_ok=True)
@@ -58,7 +84,7 @@ def create_setup():
             dest_frontend    = os.path.join(folder, "frontend")
             dest_backend     = os.path.join(folder, "backend")
 
-            status_var.set("Extracting Conduit files...")
+            run_on_ui(lambda: status_var.set("Extracting Conduit files..."))
             if os.path.exists(dest_frontend): shutil.rmtree(dest_frontend)
             if os.path.exists(dest_backend):  shutil.rmtree(dest_backend)
 
@@ -73,7 +99,7 @@ def create_setup():
                 os.makedirs(dest_backend, exist_ok=True)
 
             # ── Java ────────────────────────────────────────────────────────────
-            status_var.set("Checking for Java 21...")
+            run_on_ui(lambda: status_var.set("Checking for Java 21..."))
             java_exe      = "java"
             java_bin_dir  = ""          # directory that contains java.exe
             try:
@@ -94,7 +120,7 @@ def create_setup():
                         break
 
             # ── Node.js ─────────────────────────────────────────────────────────
-            status_var.set("Checking for Node.js 20...")
+            run_on_ui(lambda: status_var.set("Checking for Node.js 20..."))
             node_exe      = "node"
             npm_cmd       = "npm.cmd"
             node_bin_dir  = ""          # directory that contains node.exe / npm.cmd
@@ -114,8 +140,7 @@ def create_setup():
                         npm_cmd = os.path.join(root_dir, "npm.cmd")
 
             # ── npm install (skip if node_modules already bundled) ──────────────
-            status_var.set("Checking node_modules...")
-            progress_var.set(50)
+            run_on_ui(lambda: (status_var.set("Checking node_modules..."), progress_var.set(50)))
             env = os.environ.copy()
             extra_paths = []
             if node_bin_dir: extra_paths.append(node_bin_dir)
@@ -126,10 +151,10 @@ def create_setup():
             node_modules_path = os.path.join(dest_frontend, "node_modules")
             if os.path.exists(node_modules_path):
                 # node_modules already bundled in installer — skip npm install entirely
-                status_var.set("node_modules already present, skipping install...")
+                run_on_ui(lambda: status_var.set("node_modules already present, skipping install..."))
             else:
                 # Fallback: run npm install if node_modules not bundled
-                status_var.set("Installing Node.js modules (this may take a few minutes)...")
+                run_on_ui(lambda: status_var.set("Installing Node.js modules (this may take a few minutes)..."))
                 try:
                     subprocess.run(
                         [npm_cmd, "install", "--omit=dev", "--prefer-offline"],
@@ -140,8 +165,7 @@ def create_setup():
                     raise Exception(f"Failed to install node modules: {e}")
 
             # ── Patch hardcoded backend port ─────────────────────────────────────
-            status_var.set("Configuring dynamic ports...")
-            progress_var.set(75)
+            run_on_ui(lambda: (status_var.set("Configuring dynamic ports..."), progress_var.set(75)))
             next_dir = os.path.join(dest_frontend, ".next")
             if os.path.exists(next_dir):
                 for root_dir, dirs, files in os.walk(next_dir):
@@ -163,8 +187,7 @@ def create_setup():
                                 pass
 
             # ── Build C# launcher ────────────────────────────────────────────────
-            status_var.set("Creating startup scripts...")
-            progress_var.set(90)
+            run_on_ui(lambda: (status_var.set("Creating startup scripts..."), progress_var.set(90)))
 
             jar_file = "app.jar"
             if os.path.exists(dest_backend):
@@ -177,20 +200,21 @@ def create_setup():
             launcher_exe = os.path.join(folder, "ConduitServer.exe")
             icon_path    = os.path.join(dest_frontend, "public", "logo.ico")
 
-            # Escape backslashes for C# string literals
-            def cs(p): return p.replace("\\", "\\\\")
+            # Escape only double quotes (not backslashes) for C# @"" verbatim strings so Windows paths stay valid.
+            # Prevents UNC-style doubled backslashes inside Launcher.cs string literals.
+            def cs_verbatim(p): return p.replace('"', '""')
 
             # Decide what PATH entries the C# app should prepend
             cs_extra_paths = []
-            if node_bin_dir: cs_extra_paths.append(cs(node_bin_dir))
-            if java_bin_dir: cs_extra_paths.append(cs(java_bin_dir))
+            if node_bin_dir: cs_extra_paths.append(cs_verbatim(node_bin_dir))
+            if java_bin_dir: cs_extra_paths.append(cs_verbatim(java_bin_dir))
             cs_path_prepend = ";".join(cs_extra_paths)   # C# will prepend this
 
-            cs_java_exe      = cs(java_exe)
-            cs_jar_path      = cs(os.path.join(dest_backend, jar_file))
-            cs_npm_cmd       = cs(npm_cmd)
-            cs_dest_frontend = cs(dest_frontend)
-            cs_icon_path     = cs(icon_path)
+            cs_java_exe      = cs_verbatim(java_exe)
+            cs_jar_path      = cs_verbatim(os.path.join(dest_backend, jar_file))
+            cs_npm_cmd       = cs_verbatim(npm_cmd)
+            cs_dest_frontend = cs_verbatim(dest_frontend)
+            cs_icon_path     = cs_verbatim(icon_path)
 
             with open(cs_path, "w", encoding="utf-8") as f:
                 f.write(f'''using System;
@@ -449,7 +473,7 @@ namespace Conduit
 ''')
 
             # ── Compile C# ───────────────────────────────────────────────────────
-            status_var.set("Compiling native launcher...")
+            run_on_ui(lambda: status_var.set("Compiling native launcher..."))
             csc_path = r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
             icon_arg = f"/win32icon:{icon_path}" if os.path.exists(icon_path) else ""
             cmd = [csc_path, "/nologo", "/target:winexe",
@@ -475,25 +499,27 @@ namespace Conduit
             # Use .ico if it exists, otherwise fall back to the exe itself (which has embedded icon)
             icon_location = icon_path if os.path.exists(icon_path) else launcher_exe
 
+            def vbs_esc(p): return p.replace('"', '""')
+
             vbs_path = os.path.join(folder, "create_shortcuts.vbs")
             with open(vbs_path, "w") as f:
                 f.write(f'''Set oWS = WScript.CreateObject("WScript.Shell")
 
 ' Desktop shortcut
-Set oLink = oWS.CreateShortcut("{desktop_shortcut}")
-oLink.TargetPath = "{launcher_exe}"
-oLink.WorkingDirectory = "{folder}"
+Set oLink = oWS.CreateShortcut("{vbs_esc(desktop_shortcut)}")
+oLink.TargetPath = "{vbs_esc(launcher_exe)}"
+oLink.WorkingDirectory = "{vbs_esc(folder)}"
 oLink.Description = "Conduit Application Server"
-oLink.IconLocation = "{icon_location}, 0"
+oLink.IconLocation = "{vbs_esc(icon_location)}, 0"
 oLink.WindowStyle = 1
 oLink.Save
 
 ' Start Menu shortcut (Conduit subfolder)
-Set oLinkSM = oWS.CreateShortcut("{start_menu_shortcut}")
-oLinkSM.TargetPath = "{launcher_exe}"
-oLinkSM.WorkingDirectory = "{folder}"
+Set oLinkSM = oWS.CreateShortcut("{vbs_esc(start_menu_shortcut)}")
+oLinkSM.TargetPath = "{vbs_esc(launcher_exe)}"
+oLinkSM.WorkingDirectory = "{vbs_esc(folder)}"
 oLinkSM.Description = "Conduit Application Server"
-oLinkSM.IconLocation = "{icon_location}, 0"
+oLinkSM.IconLocation = "{vbs_esc(icon_location)}, 0"
 oLinkSM.WindowStyle = 1
 oLinkSM.Save
 ''')
@@ -501,32 +527,37 @@ oLinkSM.Save
                     startup_shortcut = os.path.join(startup_dir, "Conduit.lnk")
                     f.write(f'''
 ' Startup shortcut
-Set oLink2 = oWS.CreateShortcut("{startup_shortcut}")
-oLink2.TargetPath = "{launcher_exe}"
-oLink2.WorkingDirectory = "{folder}"
+Set oLink2 = oWS.CreateShortcut("{vbs_esc(startup_shortcut)}")
+oLink2.TargetPath = "{vbs_esc(launcher_exe)}"
+oLink2.WorkingDirectory = "{vbs_esc(folder)}"
 oLink2.Description = "Conduit Application Server"
-oLink2.IconLocation = "{icon_location}, 0"
+oLink2.IconLocation = "{vbs_esc(icon_location)}, 0"
 oLink2.WindowStyle = 1
 oLink2.Save
 ''')
             subprocess.run(["cscript", "//nologo", vbs_path], check=True)
             os.remove(vbs_path)
 
-            progress_var.set(100)
-            status_var.set("Installation Complete!")
-            messagebox.showinfo(
-                "Success",
-                f"Conduit installed successfully!\n\n"
-                f"Location: {folder}\n"
-                f"Backend Port: {backend_port}\n"
-                f"Frontend Port: {frontend_port}\n\n"
-                f"The log window opens automatically on launch."
-            )
-            root.destroy()
+            run_on_ui(lambda: (
+                progress_var.set(100),
+                status_var.set("Installation Complete!"),
+                messagebox.showinfo(
+                    "Success",
+                    f"Conduit installed successfully!\n\n"
+                    f"Location: {folder}\n"
+                    f"Backend Port: {backend_port}\n"
+                    f"Frontend Port: {frontend_port}\n\n"
+                    f"The log window opens automatically on launch."
+                ),
+                root.destroy()
+            ))
 
         except Exception as e:
-            messagebox.showerror("Error", f"Installation failed:\n{e}")
-            btn_install.config(state=tk.NORMAL)
+            err_msg = str(e)
+            run_on_ui(lambda: (
+                messagebox.showerror("Error", f"Installation failed:\n{err_msg}"),
+                btn_install.config(state=tk.NORMAL)
+            ))
 
     def install():
         threading.Thread(target=install_thread, daemon=True).start()

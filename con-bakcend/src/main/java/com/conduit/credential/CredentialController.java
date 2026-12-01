@@ -1,6 +1,7 @@
 package com.conduit.credential;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
@@ -32,12 +33,11 @@ public class CredentialController {
     /**
      * POST /api/credentials — create a credential (admin/manager only).
      */
+    // Enforce ADMIN/MANAGER role via Spring Security @PreAuthorize instead of a duplicated controller helper.
+    // Prevents non-privileged roles from mutating stored credentials while keeping controller logic focused.
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @PostMapping
     public ResponseEntity<?> create(@RequestBody Credential body, Authentication auth) {
-        if (!hasRole(auth, "ADMIN", "MANAGER")) {
-            return ResponseEntity.status(403).body(Map.of("error", "Only admins and managers can create credentials"));
-        }
-
         String userId = (String) auth.getPrincipal();
         try {
             Map<String, Object> created = credentialService.create(body, userId);
@@ -50,12 +50,9 @@ public class CredentialController {
     /**
      * PUT /api/credentials/{id} — update a credential (admin/manager only).
      */
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @PutMapping("/{id}")
-    public ResponseEntity<?> update(@PathVariable String id, @RequestBody Credential body, Authentication auth) {
-        if (!hasRole(auth, "ADMIN", "MANAGER")) {
-            return ResponseEntity.status(403).body(Map.of("error", "Only admins and managers can update credentials"));
-        }
-
+    public ResponseEntity<?> update(@PathVariable String id, @RequestBody Credential body) {
         try {
             Map<String, Object> updated = credentialService.update(id, body);
             return ResponseEntity.ok(updated);
@@ -67,29 +64,14 @@ public class CredentialController {
     /**
      * DELETE /api/credentials/{id} — delete a credential (admin/manager only).
      */
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @DeleteMapping("/{id}")
-    public ResponseEntity<?> delete(@PathVariable String id, Authentication auth) {
-        if (!hasRole(auth, "ADMIN", "MANAGER")) {
-            return ResponseEntity.status(403).body(Map.of("error", "Only admins and managers can delete credentials"));
-        }
-
+    public ResponseEntity<?> delete(@PathVariable String id) {
         try {
             credentialService.delete(id);
             return ResponseEntity.ok(Map.of("message", "Credential deleted"));
         } catch (CredentialService.CredentialException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
-    }
-
-    // --- Helpers ---
-
-    private boolean hasRole(Authentication auth, String... roles) {
-        return auth.getAuthorities().stream()
-                .anyMatch(a -> {
-                    for (String role : roles) {
-                        if (a.getAuthority().equals("ROLE_" + role)) return true;
-                    }
-                    return false;
-                });
     }
 }

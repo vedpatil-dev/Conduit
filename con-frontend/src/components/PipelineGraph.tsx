@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
 import type { Pipeline, BuildStep, Stage } from "@/lib/pipelines";
 import type { StageResult, RunStatus } from "@/lib/runs";
 import {
@@ -384,8 +383,9 @@ export default function PipelineGraph({ pipeline, stageResults }: PipelineGraphP
       </div>
 
       {/* Hover tooltip */}
-      <AnimatePresence>
-        {hoveredNode && (() => {
+      {/* Replace framer-motion with a standard div + Tailwind fade classes since tooltip visibility was its only usage. */}
+      {/* Removes the framer-motion runtime bundle from client pages with identical hover feedback. */}
+      {hoveredNode && (() => {
           const node = nodes.find((n) => n.id === hoveredNode);
           const result = node ? getResult(node.id) : undefined;
           if (!node) return null;
@@ -395,13 +395,8 @@ export default function PipelineGraph({ pipeline, stageResults }: PipelineGraphP
           const leftClamped = Math.max(170, Math.min(tooltipPos.x, screenW - 170));
 
           return (
-            <motion.div
-              key="tooltip"
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 4 }}
-              transition={{ duration: 0.15 }}
-              className="fixed z-100 pointer-events-none"
+            <div
+              className="fixed z-100 pointer-events-none transition-opacity duration-150 opacity-100"
               style={{
                 left: leftClamped,
                 top: tooltipPos.y + 12, // 12px spacing below bottom edge of node
@@ -468,10 +463,9 @@ export default function PipelineGraph({ pipeline, stageResults }: PipelineGraphP
                   </div>
                 )}
               </div>
-            </motion.div>
+            </div>
           );
         })()}
-      </AnimatePresence>
     </div>
   );
 }

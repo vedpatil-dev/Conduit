@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useAuthStore } from "@/store/index";
-import { changePassword, ROLE_COLORS, ROLE_DESCRIPTIONS, validatePassword } from "@/lib/users";
+import { changePassword, ROLE_COLORS, ROLE_DESCRIPTIONS } from "@/lib/users";
 import { Settings, User, Lock, Check, AlertTriangle, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

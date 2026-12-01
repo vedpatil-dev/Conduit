@@ -1,13 +1,19 @@
 package com.conduit.auth;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import java.time.Instant;
 import java.util.*;
 
 /**
- * User model stored in {@code users.json.enc}.
+ * User model stored in SQLite {@code conduit_storage}.
  */
+// Ignore unknown legacy fields such as removed apiTokens so existing databases deserialize cleanly after model cleanup.
+// Preserving backward-compatible deserialization prevents startup lockouts on existing user records.
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class User {
 
     private String id;
@@ -17,10 +23,10 @@ public class User {
 
     private Role role;
 
-    private List<String> apiTokens = new ArrayList<>();
-
-    /** Revoked refresh token JTIs — checked during refresh. */
-    private Set<String> revokedRefreshTokens = new HashSet<>();
+    // Track per-user token version and JTI-to-expiration map so password/role changes invalidate all active tokens and old JTIs can be pruned.
+    // Replacing the unbounded JTI set keeps user records bounded while allowing instant session revocation.
+    private int tokenVersion = 0;
+    private Map<String, Instant> revokedRefreshTokens = new HashMap<>();
 
     /** Number of consecutive failed login attempts. */
     private int failedAttempts;
@@ -61,11 +67,43 @@ public class User {
     public Role getRole() { return role; }
     public void setRole(Role role) { this.role = role; }
 
-    public List<String> getApiTokens() { return apiTokens; }
-    public void setApiTokens(List<String> apiTokens) { this.apiTokens = apiTokens; }
+    public int getTokenVersion() { return tokenVersion; }
+    public void setTokenVersion(int tokenVersion) { this.tokenVersion = tokenVersion; }
 
-    public Set<String> getRevokedRefreshTokens() { return revokedRefreshTokens; }
-    public void setRevokedRefreshTokens(Set<String> revokedRefreshTokens) { this.revokedRefreshTokens = revokedRefreshTokens; }
+    public Map<String, Instant> getRevokedRefreshTokens() { return revokedRefreshTokens; }
+
+    public void setRevokedRefreshTokens(Map<String, Instant> revokedRefreshTokens) {
+        this.revokedRefreshTokens = revokedRefreshTokens != null ? revokedRefreshTokens : new HashMap<>();
+    }
+
+    @JsonSetter("revokedRefreshTokens")
+    public void setRevokedRefreshTokensFromJson(JsonNode node) {
+        // Accept both the legacy array format of JTI strings and the newer JTI-to-expiry object map when reading stored users.
+        // Legacy records upgrade transparently to the map representation on the next write without breaking login or refresh.
+        Map<String, Instant> parsed = new HashMap<>();
+        if (node == null || node.isNull()) {
+            this.revokedRefreshTokens = parsed;
+            return;
+        }
+        if (node.isArray()) {
+            Instant fallbackExpiry = Instant.now().plusSeconds(30L * 24 * 3600);
+            for (JsonNode entry : node) {
+                if (entry.isTextual()) {
+                    parsed.put(entry.asText(), fallbackExpiry);
+                }
+            }
+        } else if (node.isObject()) {
+            node.fields().forEachRemaining(entry -> {
+                JsonNode val = entry.getValue();
+                if (val.isTextual()) {
+                    parsed.put(entry.getKey(), Instant.parse(val.asText()));
+                } else if (val.isNumber()) {
+                    parsed.put(entry.getKey(), Instant.ofEpochSecond(val.asLong()));
+                }
+            });
+        }
+        this.revokedRefreshTokens = parsed;
+    }
 
     public int getFailedAttempts() { return failedAttempts; }
     public void setFailedAttempts(int failedAttempts) { this.failedAttempts = failedAttempts; }

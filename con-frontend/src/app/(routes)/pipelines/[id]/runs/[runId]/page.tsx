@@ -3,40 +3,23 @@
 import { useRef, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { getPipeline } from "@/lib/pipelines";
 import {
-  getPipeline,
-  type Pipeline,
-} from "@/lib/pipelines";
-import { cancelRun, getRun, RUN_STATUS_COLORS, type Run } from "@/lib/runs";
-import { getAccessToken } from "@/lib/api";
+  cancelRun,
+  createRunStreamTicket,
+  getRun,
+  RUN_STATUS_COLORS,
+  type Run,
+} from "@/lib/runs";
 import PipelineGraph from "@/components/PipelineGraph";
 import {
-  ArrowLeft,
   Activity,
   Terminal,
-  Clock,
-  Play,
-  CheckCircle2,
-  XCircle,
-  Ban,
-  AlertTriangle,
-  X,
-  StopCircle
+  StopCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { FeedbackAlert } from "@/components/ui/feedback-alert";
-
-function getStatusIcon(status?: string) {
-  switch (status) {
-    case "QUEUED": return <Clock className="h-5 w-5 text-blue-500" />;
-    case "RUNNING": return <Play className="h-5 w-5 text-cyan-500" />;
-    case "PASSED": return <CheckCircle2 className="h-5 w-5 text-green-500" />;
-    case "FAILED": return <XCircle className="h-5 w-5 text-red-500" />;
-    case "CANCELLED": return <Ban className="h-5 w-5 text-gray-400" />;
-    default: return <Activity className="h-5 w-5 text-muted-foreground" />;
-  }
-}
 
 function formatDuration(ms: number) {
   if (ms < 1000) return `${ms}ms`;
@@ -62,13 +45,7 @@ export default function RunDetailPage() {
   const runId = params.runId as string;
 
   const logContainerRef = useRef<HTMLDivElement>(null);
-
-  // Auto-scroll the terminal logs
-  useEffect(() => {
-    if (logContainerRef.current) {
-      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
-    }
-  }); // Runs after every render to keep it at the bottom while streaming
+  const lastStatusRef = useRef<string | undefined>(undefined);
 
   const { data: pipeline, isLoading: isPipelineLoading, error: pipelineError } = useQuery({
     queryKey: ["pipeline", pipelineId],
@@ -80,35 +57,78 @@ export default function RunDetailPage() {
     queryFn: () => getRun(runId),
   });
 
-  // Listen to real-time build updates via Server-Sent Events (SSE)
+  const totalLogLines = run?.stageResults?.reduce((acc, s) => acc + (s.logs?.length || 0), 0) ?? 0;
+
+  // Auto-scroll only when new log lines arrive and the user is already near the bottom of the terminal.
+  // Allows operators to scroll up and inspect earlier build output without getting yanked back down on every render.
   useEffect(() => {
-    if (run && run.status !== "QUEUED" && run.status !== "RUNNING") {
+    const el = logContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 80) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [totalLogLines]);
+
+  const runStatus = run?.status;
+
+  // Listen to real-time build updates via a single-use SSE ticket.
+  useEffect(() => {
+    if (runStatus && runStatus !== "QUEUED" && runStatus !== "RUNNING") {
       return;
     }
 
-    const token = getAccessToken();
-    const url = `/api/runs/${runId}/stream` + (token ? `?token=${encodeURIComponent(token)}` : "");
-    const eventSource = new EventSource(url);
+    let cancelled = false;
+    let eventSource: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    eventSource.onmessage = (event) => {
+    // Request a single-use ticket and invalidate the pipeline runs list only when the run status changes.
+    // Prevents leaking JWTs in stream URLs and avoids flooding GET /api/runs on every 500ms log flush.
+    const connect = async () => {
       try {
-        const updatedRun = JSON.parse(event.data);
-        queryClient.setQueryData(["run", runId], updatedRun);
-        queryClient.invalidateQueries({ queryKey: ["runs", pipelineId] });
-      } catch (e) {
-        console.error("Failed to parse SSE event", e);
+        const { ticket } = await createRunStreamTicket(runId);
+        if (cancelled) return;
+
+        eventSource = new EventSource(
+          `/api/runs/${encodeURIComponent(runId)}/stream?ticket=${encodeURIComponent(ticket)}`
+        );
+
+        eventSource.onmessage = (event) => {
+          try {
+            const updatedRun: Run = JSON.parse(event.data);
+            queryClient.setQueryData(["run", runId], updatedRun);
+            if (lastStatusRef.current !== updatedRun.status) {
+              lastStatusRef.current = updatedRun.status;
+              queryClient.invalidateQueries({ queryKey: ["runs", pipelineId] });
+            }
+          } catch (e) {
+            console.error("Failed to parse SSE event", e);
+          }
+        };
+
+        eventSource.onerror = () => {
+          eventSource?.close();
+          eventSource = null;
+          if (!cancelled) {
+            queryClient.invalidateQueries({ queryKey: ["run", runId] });
+            reconnectTimer = setTimeout(connect, 2000);
+          }
+        };
+      } catch {
+        if (!cancelled) {
+          reconnectTimer = setTimeout(connect, 3000);
+        }
       }
     };
 
-    eventSource.onerror = (err) => {
-      console.error("SSE Connection error, closing emitter.", err);
-      eventSource.close();
-    };
+    connect();
 
     return () => {
-      eventSource.close();
+      cancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      eventSource?.close();
     };
-  }, [runId, run?.status, queryClient, pipelineId]);
+  }, [runId, runStatus, queryClient, pipelineId]);
 
   const isLoading = isPipelineLoading || isRunLoading;
   const errorObj = pipelineError || runError;
@@ -158,8 +178,8 @@ export default function RunDetailPage() {
             {run.status === "RUNNING" ? (
               <div className="flex items-center gap-3 w-32 ml-2">
                 <div className="flex-1 h-2 bg-cyan-100 dark:bg-cyan-900/30 rounded-full overflow-hidden">
-                  <div 
-                    className="h-full bg-cyan-500 transition-all duration-500 ease-out rounded-full shadow-[0_0_8px_rgba(6,182,212,0.6)]" 
+                  <div
+                    className="h-full bg-cyan-500 transition-all duration-500 ease-out rounded-full shadow-[0_0_8px_rgba(6,182,212,0.6)]"
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
@@ -205,12 +225,12 @@ export default function RunDetailPage() {
             <span className="text-xs font-semibold uppercase tracking-wider text-foreground">Terminal Output</span>
             {run.status === "RUNNING" && <span className="ml-auto flex h-2 w-2 rounded-full bg-green-500 animate-pulse"></span>}
           </div>
-          <div 
+          <div
             ref={logContainerRef}
             className="p-4 text-[13px] leading-relaxed font-mono text-zinc-300 min-h-[400px] max-h-[600px] overflow-y-auto w-full break-normal whitespace-pre-wrap flex flex-col"
           >
             {run.stageResults?.length === 0 ? (
-              <div className="text-zinc-500 italic">Initializing workplace...</div>
+              <div className="text-zinc-500 italic">Initializing workspace...</div>
             ) : run.stageResults.map((stage) => (
               <div key={stage.stageId} className="mb-4 last:mb-0">
                 <div className="text-blue-400 font-bold mb-1 border-b border-blue-900/30 pb-1 w-full inline-block">❯ {stage.stageName}</div>

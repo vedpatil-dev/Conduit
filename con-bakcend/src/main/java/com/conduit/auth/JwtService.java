@@ -40,10 +40,13 @@ public class JwtService {
      */
     public String generateAccessToken(User user) {
         Instant now = Instant.now();
+        // Embed tokenVersion in access tokens so password changes and role updates invalidate active sessions immediately.
+        // Any previously issued access token with a stale version is rejected by JwtAuthFilter.
         return Jwts.builder()
                 .subject(user.getUsername())
                 .claim("userId", user.getId())
                 .claim("role", user.getRole().name())
+                .claim("tokenVersion", user.getTokenVersion())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(ACCESS_TOKEN_DURATION)))
                 .id(UUID.randomUUID().toString())
@@ -58,10 +61,14 @@ public class JwtService {
         Instant now = Instant.now();
         Duration duration = rememberMe ? REFRESH_TOKEN_REMEMBER_ME_DURATION : REFRESH_TOKEN_DURATION;
 
+        // Include tokenVersion and rememberMe on refresh tokens so rotation preserves session lifetime and enforces revocation.
+        // Rotated refresh cookies keep the original remember-me duration while remaining tied to the user's current tokenVersion.
         return Jwts.builder()
                 .subject(user.getUsername())
                 .claim("userId", user.getId())
                 .claim("type", "refresh")
+                .claim("tokenVersion", user.getTokenVersion())
+                .claim("rememberMe", rememberMe)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(duration)))
                 .id(UUID.randomUUID().toString())
@@ -94,6 +101,34 @@ public class JwtService {
      */
     public String extractJti(Claims claims) {
         return claims.getId();
+    }
+
+    /**
+     * Extract the token version claim (defaults to 0 for legacy tokens).
+     */
+    public int extractTokenVersion(Claims claims) {
+        // Default absent tokenVersion claims to 0 so existing tokens issued before this field was added match default users until rotated.
+        // Tokens with mismatched versions fail validation immediately after password or role changes.
+        Integer version = claims.get("tokenVersion", Integer.class);
+        return version != null ? version : 0;
+    }
+
+    /**
+     * Extract whether the refresh token was issued with remember-me enabled.
+     */
+    public boolean extractRememberMe(Claims claims) {
+        // Preserve the user's remember-me preference when rotating refresh cookies on /api/auth/refresh.
+        // Without this, rotated cookies would always fall back to the 7-day non-persistent lifetime.
+        Boolean rememberMe = claims.get("rememberMe", Boolean.class);
+        return Boolean.TRUE.equals(rememberMe);
+    }
+
+    /**
+     * Extract token expiration instant.
+     */
+    public Instant extractExpiration(Claims claims) {
+        Date exp = claims.getExpiration();
+        return exp != null ? exp.toInstant() : Instant.now().plus(REFRESH_TOKEN_REMEMBER_ME_DURATION);
     }
 
     /**

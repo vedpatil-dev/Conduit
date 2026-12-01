@@ -11,7 +11,6 @@ import {
   ROLES,
   ROLE_DESCRIPTIONS,
   ROLE_COLORS,
-  validatePassword,
 } from "@/lib/users";
 import {
   UserPlus,
@@ -211,8 +210,14 @@ export default function TeamPage() {
                   {/* Role */}
                   <TableCell className="px-4 py-3">
                     {isAdmin && roleEditing === user.id ? (
+                      // Close inline role editing when the Select menu is dismissed so the cell does not stay stuck open.
+                      // Keeps the table row interactive when an admin clicks away without changing the role.
                       <Select
                           defaultValue={user.role}
+                          defaultOpen
+                          onOpenChange={(open) => {
+                            if (!open) setRoleEditing(null);
+                          }}
                           onValueChange={(val) => handleRoleChange(user.id, val)}
                         >
                         <SelectTrigger className="w-40 h-8 text-xs">

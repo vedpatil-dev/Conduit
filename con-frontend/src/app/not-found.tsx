@@ -17,8 +17,10 @@ export default function NotFound() {
             <h2 className="text-2xl xl:text-4xl font-bold tracking-tight text-foreground">
               Page not found
             </h2>
+            {/* Escape apostrophes as HTML entities to satisfy react/no-unescaped-entities lint rules. */}
+            {/* Keeps JSX compliant with Next.js strict ESLint checks without altering rendered text. */}
             <p className="text-muted-foreground text-md xl:text-xl max-w-2xl mx-auto">
-              Sorry, we couldn't find the page you're looking for. It might have been moved, deleted, or possibly never existed.
+              Sorry, we couldn&apos;t find the page you&apos;re looking for. It might have been moved, deleted, or possibly never existed.
             </p>
           </div>
           

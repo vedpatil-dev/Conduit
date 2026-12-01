@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { type AuthUser, login as apiLogin, logout as apiLogout, refreshToken, type LoginRequest } from "@/lib/auth";
-import { clearAccessToken, getAccessToken } from "@/lib/api";
+import { clearAccessToken } from "@/lib/api";
 
 interface AuthState {
   authorized: boolean;
@@ -51,12 +51,8 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   tryRestore: async () => {
-    const token = getAccessToken();
-    if (!token) {
-      set({ isLoading: false });
-      return;
-    }
-
+    // Always attempt session restore via the HttpOnly refresh cookie rather than gating on a localStorage token.
+    // Allows in-memory access tokens to recover transparently across full page reloads.
     try {
       const data = await refreshToken();
       set({

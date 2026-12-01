@@ -3,13 +3,13 @@
 import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuthStore } from "@/store/index";
-import { clearAccessToken } from "@/lib/api";
+import { clearAccessToken, getAuthChannelName } from "@/lib/api";
 
 const PUBLIC_ROUTES = ["/login", "/register", "/auth", "/forgot-password"];
 
 /**
  * Auth guard that protects routes.
- * - On mount, tries to restore session from stored token
+ * - On mount, tries to restore session via HttpOnly refresh cookie
  * - Redirects to /login if not authenticated on a protected route
  * - Redirects to /dashboard if authenticated and on a login page
  */
@@ -25,32 +25,31 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   }, [tryRestore]);
 
   useEffect(() => {
-    const handleStorageChange = async (event: StorageEvent) => {
-      if (event.key === "conduit_access_token") {
-        if (event.newValue) {
-          // Only restore if this tab is not already authorized to avoid infinite ping-pong loops
-          if (!authorized) {
-            useAuthStore.setState({ isLoading: true });
-            try {
-              await tryRestore();
-            } catch {
-              // ignore
-            }
-          }
-        } else {
-          clearAccessToken();
-          useAuthStore.setState({
-            authorized: false,
-            user: null,
-            isLoading: false,
-          });
+    // Synchronize login/logout across tabs via BroadcastChannel instead of localStorage token polling.
+    // Keeps sessions coordinated across tabs without exposing bearer tokens in web storage.
+    if (typeof BroadcastChannel === "undefined") {
+      return;
+    }
+
+    const channel = new BroadcastChannel(getAuthChannelName());
+    channel.onmessage = async (event: MessageEvent<{ type?: string }>) => {
+      if (event.data?.type === "login") {
+        if (!authorized) {
+          useAuthStore.setState({ isLoading: true });
+          await tryRestore();
         }
+      } else if (event.data?.type === "logout") {
+        clearAccessToken();
+        useAuthStore.setState({
+          authorized: false,
+          user: null,
+          isLoading: false,
+        });
       }
     };
 
-    window.addEventListener("storage", handleStorageChange);
     return () => {
-      window.removeEventListener("storage", handleStorageChange);
+      channel.close();
     };
   }, [tryRestore, authorized]);
 
@@ -66,8 +65,9 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     }
   }, [authorized, isLoading, isPublicRoute, router]);
 
-  // Show nothing while checking auth on protected routes
-  if (isLoading && !isPublicRoute) {
+  // Block rendering protected route children whenever auth is still loading or unauthenticated.
+  // Prevents protected pages from flashing or firing unauthenticated API queries before /login redirect completes.
+  if (!isPublicRoute && (isLoading || !authorized)) {
     return null;
   }
 

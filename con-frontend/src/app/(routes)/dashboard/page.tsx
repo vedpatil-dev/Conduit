@@ -4,22 +4,19 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { listPipelines, type Pipeline } from "@/lib/pipelines";
-import { listRuns, type Run, RUN_STATUS_COLORS, RUN_STATUS_LABELS } from "@/lib/runs";
-import { getAccessToken } from "@/lib/api";
 import {
-  Clock,
-  Play,
-  Layers,
-  Activity,
-  CheckCircle2,
-  XCircle,
-  HelpCircle,
-  TrendingUp,
-  RotateCw,
-  GitBranch,
+  listRuns,
+  createRunStreamTicket,
+  type Run,
+  RUN_STATUS_COLORS,
+  RUN_STATUS_LABELS,
+} from "@/lib/runs";
+import { computeDashboardMetrics } from "@/lib/dashboard-stats";
+import {
   ArrowRight,
   ChevronRight,
   GitMerge,
+  RotateCw,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -70,7 +67,7 @@ export default function DashboardPage() {
   const { data: pipelines = [], isLoading: loadingPipelines, refetch: refetchPipelines } = useQuery<Pipeline[]>({
     queryKey: ["pipelines"],
     queryFn: listPipelines,
-    refetchInterval: 10000, // Poll every 10 seconds for real-time dashboard updates
+    refetchInterval: 10000,
   });
 
   const { data: runs = [], isLoading: loadingRuns, refetch: refetchRuns } = useQuery<Run[]>({
@@ -85,104 +82,77 @@ export default function DashboardPage() {
     await Promise.all([refetchPipelines(), refetchRuns()]);
   };
 
-  // --- Calculations ---
+  const {
+    runsTodayCount,
+    runsDiff,
+    successRate,
+    successRateDiff,
+    avgDuration,
+    activeCount,
+    queuedCount,
+    liveRun,
+    pipelineStats,
+  } = computeDashboardMetrics(pipelines, runs);
 
-  // 1. Today's runs
-  const todayStr = new Date().toDateString();
-  const runsToday = runs.filter((run) => {
-    try {
-      return new Date(run.startedAt).toDateString() === todayStr;
-    } catch {
-      return false;
-    }
-  });
+  const liveRunId = liveRun?.id;
+  const liveRunStatus = liveRun?.status;
 
-  // Calculate runs from yesterday to show dynamic difference
-  const yesterdayStr = new Date(Date.now() - 86400000).toDateString();
-  const runsYesterday = runs.filter((run) => {
-    try {
-      return new Date(run.startedAt).toDateString() === yesterdayStr;
-    } catch {
-      return false;
-    }
-  });
-
-  const runsTodayCount = runsToday.length;
-  const runsDiff = runsTodayCount - runsYesterday.length;
-
-  // 2. Success rate (completed runs)
-  const completedRuns = runs.filter((r) => r.status === "PASSED" || r.status === "FAILED");
-  const passedRunsCount = completedRuns.filter((r) => r.status === "PASSED").length;
-  const successRate = completedRuns.length > 0 ? Math.round((passedRunsCount / completedRuns.length) * 100) : 0;
-
-  // Calculate success rate of last week's runs for comparisons
-  const lastWeekMs = Date.now() - 7 * 86400000;
-  const oldCompletedRuns = completedRuns.filter((r) => new Date(r.startedAt).getTime() < lastWeekMs);
-  const oldPassedCount = oldCompletedRuns.filter((r) => r.status === "PASSED").length;
-  const oldSuccessRate = oldCompletedRuns.length > 0 ? Math.round((oldPassedCount / oldCompletedRuns.length) * 100) : 0;
-  const successRateDiff = successRate - oldSuccessRate;
-
-  // 3. Average duration of passed/completed runs
-  const runsWithDuration = completedRuns.filter((r) => r.durationMs > 0);
-  const avgDuration =
-    runsWithDuration.length > 0
-      ? Math.round(runsWithDuration.reduce((acc, r) => acc + r.durationMs, 0) / runsWithDuration.length)
-      : 0;
-
-  // 4. Active runs now
-  const activeRuns = runs.filter((r) => r.status === "RUNNING" || r.status === "QUEUED");
-  const activeCount = activeRuns.length;
-  const queuedCount = runs.filter((r) => r.status === "QUEUED").length;
-
-  // 5. Live run: currently active run (or fallback to the most recent run)
-  const liveRun = activeRuns[0] || runs[0];
-
-  // Listen to real-time build updates via Server-Sent Events (SSE) for the active/live run
+  // Listen to real-time build updates via single-use SSE ticket with automatic ticket refresh on drop.
   useEffect(() => {
-    if (!liveRun || (liveRun.status !== "QUEUED" && liveRun.status !== "RUNNING")) {
+    if (!liveRunId || (liveRunStatus !== "QUEUED" && liveRunStatus !== "RUNNING")) {
       return;
     }
 
-    const token = getAccessToken();
-    const url = `/api/runs/${liveRun.id}/stream` + (token ? `?token=${encodeURIComponent(token)}` : "");
-    const eventSource = new EventSource(url);
+    let cancelled = false;
+    let eventSource: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    eventSource.onmessage = (event) => {
+    // Fetch a fresh single-use SSE ticket on connect and reconnect so bearer JWTs never appear in EventSource URLs.
+    // Reconnects cleanly after transient drops while closing automatically once the live run terminates.
+    const connect = async () => {
       try {
-        const updatedRun = JSON.parse(event.data);
-        // Update the cached runs array to reflect the new state immediately in the UI
-        queryClient.setQueryData(["runs"], (oldRuns: Run[] | undefined) => {
-          if (!oldRuns) return oldRuns;
-          return oldRuns.map((r) => (r.id === updatedRun.id ? updatedRun : r));
-        });
-      } catch (e) {
-        console.error("Failed to parse SSE event", e);
+        const { ticket } = await createRunStreamTicket(liveRunId);
+        if (cancelled) return;
+
+        eventSource = new EventSource(
+          `/api/runs/${encodeURIComponent(liveRunId)}/stream?ticket=${encodeURIComponent(ticket)}`
+        );
+
+        eventSource.onmessage = (event) => {
+          try {
+            const updatedRun: Run = JSON.parse(event.data);
+            queryClient.setQueryData(["runs"], (oldRuns: Run[] | undefined) => {
+              if (!oldRuns) return oldRuns;
+              return oldRuns.map((r) => (r.id === updatedRun.id ? updatedRun : r));
+            });
+          } catch (e) {
+            console.error("Failed to parse SSE event", e);
+          }
+        };
+
+        eventSource.onerror = () => {
+          eventSource?.close();
+          eventSource = null;
+          if (!cancelled) {
+            queryClient.invalidateQueries({ queryKey: ["runs"] });
+            reconnectTimer = setTimeout(connect, 2000);
+          }
+        };
+      } catch {
+        if (!cancelled) {
+          reconnectTimer = setTimeout(connect, 3000);
+        }
       }
     };
 
-    eventSource.onerror = (err) => {
-      console.error("SSE Connection error, closing emitter.", err);
-      eventSource.close();
-    };
+    connect();
 
     return () => {
-      eventSource.close();
+      cancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      eventSource?.close();
     };
-  }, [liveRun?.id, liveRun?.status, queryClient]);
-
-  // 6. Pipeline success rate mapping
-  const pipelineStats = pipelines.map((pipeline) => {
-    const pipeRuns = runs.filter((r) => r.pipelineId === pipeline.id);
-    const pipeCompleted = pipeRuns.filter((r) => r.status === "PASSED" || r.status === "FAILED");
-    const pipePassed = pipeCompleted.filter((r) => r.status === "PASSED").length;
-    const rate = pipeCompleted.length > 0 ? Math.round((pipePassed / pipeCompleted.length) * 100) : 100;
-    return {
-      id: pipeline.id,
-      name: pipeline.name,
-      rate,
-      totalRuns: pipeRuns.length,
-    };
-  }).slice(0, 5);
+  }, [liveRunId, liveRunStatus, queryClient]);
 
   if (isLoading) {
     return (
@@ -258,7 +228,9 @@ export default function DashboardPage() {
                   : "bg-red-500/10 text-red-500 border-red-500/20"
               }
             >
-              {successRateDiff >= 0 ? `+${successRateDiff}%` : `${successRateDiff}%`} vs last week
+              {successRateDiff === null
+                ? "no prior week data"
+                : `${successRateDiff >= 0 ? `+${successRateDiff}%` : `${successRateDiff}%`} vs last week`}
             </Badge>
           </div>
         </div>
@@ -270,7 +242,7 @@ export default function DashboardPage() {
             <h4 className="text-2xl font-bold text-foreground">
               {avgDuration > 0 ? formatDuration(avgDuration) : "—"}
             </h4>
-            <span className="text-[10px] text-muted-foreground font-mono">across all successful runs</span>
+            <span className="text-[10px] text-muted-foreground font-mono">across all completed runs</span>
           </div>
         </div>
 
@@ -455,7 +427,7 @@ export default function DashboardPage() {
                       ) : isCancelled ? (
                         <span>was cancelled by user</span>
                       ) : (
-                        <span>is running on branch</span>
+                        <span>is running</span>
                       )}{" "}
                       on <span className="font-mono text-[10px]">{run.branch}</span>
                     </div>
@@ -470,7 +442,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Pipeline Health (Last 7 Days) Success Rates */}
+      {/* Pipeline Health Success Rates */}
       <div className="bg-card border rounded-xl p-5 md:p-6 shadow-sm space-y-4">
         <div>
           <p className="text-sm font-semibold uppercase tracking-wider text-foreground">Pipeline Health & Rates</p>
@@ -481,14 +453,22 @@ export default function DashboardPage() {
             <div key={stat.id} className="space-y-1">
               <div className="flex justify-between items-center text-xs">
                 <span className="font-semibold text-foreground">{stat.name}</span>
-                <span className="text-muted-foreground font-mono">{stat.rate}% ({stat.totalRuns} runs)</span>
+                <span className="text-muted-foreground font-mono">
+                  {stat.rate !== null ? `${stat.rate}% (${stat.totalRuns} runs)` : `— (${stat.totalRuns} runs)`}
+                </span>
               </div>
               <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all duration-500 ${
-                    stat.rate >= 80 ? "bg-green-500" : stat.rate >= 50 ? "bg-amber-500" : "bg-red-500"
+                    stat.rate === null
+                      ? "bg-muted-foreground/30"
+                      : stat.rate >= 80
+                      ? "bg-green-500"
+                      : stat.rate >= 50
+                      ? "bg-amber-500"
+                      : "bg-red-500"
                   }`}
-                  style={{ width: `${stat.rate}%` }}
+                  style={{ width: `${stat.rate ?? 0}%` }}
                 />
               </div>
             </div>

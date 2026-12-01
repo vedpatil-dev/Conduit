@@ -89,25 +89,17 @@ BACKEND_PORT=${BACKEND_PORT:-8080}
 read -p "Enter Frontend Port [default: 3000]: " FRONTEND_PORT
 FRONTEND_PORT=${FRONTEND_PORT:-3000}
 
-# Prompt for Secret Key (used for AES-256 API encryption)
-echo ""
-echo "🔑 Encryption Secret Key"
-echo "   This key is shared between the backend and frontend for AES-256 request/response encryption."
-echo "   Requirements: exactly 32 characters. Leave blank to auto-generate a secure key."
-read -s -p "Enter Secret Key [leave blank to auto-generate]: " SECRET_KEY
-echo ""
-if [[ -z "$SECRET_KEY" ]]; then
-    # Generate a random 32-character hex key
-    SECRET_KEY=$(openssl rand -hex 16 2>/dev/null || cat /dev/urandom | tr -dc 'a-f0-9' | head -c 32)
-    echo "🔑 Auto-generated secret key."
-elif [[ ${#SECRET_KEY} -ne 32 ]]; then
-    echo "❌ Error: Secret key must be exactly 32 characters. Got ${#SECRET_KEY}."
-    exit 1
-fi
+# Validate port inputs as numeric TCP ports before passing them into builds and start scripts.
+# Prevents malformed port arguments or shell injection from corrupting generated service files.
+for PORT_VAL in "$BACKEND_PORT" "$FRONTEND_PORT"; do
+    if ! [[ "$PORT_VAL" =~ ^[0-9]+$ ]] || [ "$PORT_VAL" -lt 1 ] || [ "$PORT_VAL" -gt 65535 ]; then
+        echo "❌ Error: Invalid port '$PORT_VAL'. Must be between 1 and 65535."
+        exit 1
+    fi
+done
 
 echo "Using Backend Port:  $BACKEND_PORT"
 echo "Using Frontend Port: $FRONTEND_PORT"
-echo "Secret Key:          [set - not displayed for security]"
 
 # 3. Build Backend
 echo "🏗️  Building Backend (Java)..."
@@ -121,9 +113,9 @@ echo "✅ Backend build successful."
 echo "🏗️  Building Frontend (Next.js)..."
 cd con-frontend
 pnpm install
-# Pass the backend URL and secret key to the build process
-export NEXT_PUBLIC_API_URL="http://127.0.0.1:$BACKEND_PORT"
-export NEXT_PUBLIC_SECRET_KEY="$SECRET_KEY"
+# Export API_URL (read by next.config.ts rewrites at build time) rather than NEXT_PUBLIC_API_URL so custom backend ports are proxied correctly.
+# Removes dead NEXT_PUBLIC_SECRET_KEY exposure since frontend encryption was retired.
+export API_URL="http://127.0.0.1:$BACKEND_PORT"
 pnpm run build
 cd ..
 echo "✅ Frontend build successful."
@@ -159,27 +151,25 @@ cat <<EOF > start.sh
 # Configuration
 BACKEND_PORT=$BACKEND_PORT
 FRONTEND_PORT=$FRONTEND_PORT
-NEXT_PUBLIC_API_URL="http://127.0.0.1:\$BACKEND_PORT"
+API_URL="http://127.0.0.1:\$BACKEND_PORT"
 
-# Secrets — injected at install time, never stored in source code
-export CONDUIT_SECRET_KEY="$SECRET_KEY"
-
-# Function to stop everything on exit
+# Terminate both backend and frontend processes on exit so node server.js is never orphaned.
+# Ensures clean port release when stopping Conduit manually or via systemd.
 cleanup() {
     echo "Stopping Conduit..."
-    kill \$BACKEND_PID 2>/dev/null
+    kill \$BACKEND_PID \$FRONTEND_PID 2>/dev/null
     exit
 }
 
 trap cleanup SIGINT SIGTERM
 
 echo "Starting Backend on port \$BACKEND_PORT..."
-java -Dserver.port=\$BACKEND_PORT -jar $INSTALL_DIR/dist/backend/conduit-backend.jar &
+java -Dserver.port=\$BACKEND_PORT -jar "$INSTALL_DIR/dist/backend/conduit-backend.jar" &
 BACKEND_PID=\$!
 
 echo "Starting Frontend on port \$FRONTEND_PORT..."
-cd $INSTALL_DIR/dist/frontend
-export NEXT_PUBLIC_API_URL=\$NEXT_PUBLIC_API_URL
+cd "$INSTALL_DIR/dist/frontend"
+export API_URL=\$API_URL
 export PORT=\$FRONTEND_PORT
 node server.js &
 FRONTEND_PID=\$!
@@ -205,7 +195,6 @@ After=network.target
 Type=simple
 WorkingDirectory=$INSTALL_DIR
 ExecStart=$INSTALL_DIR/start.sh
-Environment="CONDUIT_SECRET_KEY=$SECRET_KEY"
 Restart=always
 
 [Install]
@@ -220,10 +209,15 @@ EOF
     fi
 fi
 
-# 8. Final Cleanup
-echo "🗑️  Removing source code directories..."
-rm -rf con-bakcend con-frontend
-rm -f ConduitWindowsInstaller.spec docker-compose.yml setup.py LICENSE .hintrc .gitignore .gitattributes
+# 8. Optional Source Cleanup
+# Guard destructive source removal behind explicit user confirmation so running install.sh inside a dev checkout never wipes the repo.
+# Preserves source files by default while still letting production installs clean up on demand.
+read -p "Remove source code directories (con-bakcend, con-frontend) to leave only dist? [y/N]: " REMOVE_SOURCES
+if [[ "$REMOVE_SOURCES" =~ ^[Yy]$ ]]; then
+    echo "🗑️  Removing source code directories..."
+    rm -rf con-bakcend con-frontend
+    rm -f ConduitWindowsInstaller.spec docker-compose.yml setup.py LICENSE .hintrc .gitignore .gitattributes
+fi
 
 echo "------------------------------------------------"
 echo "🎉 Installation Complete!"

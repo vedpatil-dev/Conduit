@@ -1,6 +1,6 @@
 package com.conduit.credential;
 
-import com.conduit.storage.StorageService;
+import com.conduit.storage.SqliteStorageService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -18,9 +18,9 @@ public class CredentialService {
     private static final String CREDENTIALS_PATH = "credentials";
     private static final String MASKED = "••••••••";
 
-    private final StorageService storageService;
+    private final SqliteStorageService storageService;
 
-    public CredentialService(StorageService storageService) {
+    public CredentialService(SqliteStorageService storageService) {
         this.storageService = storageService;
     }
 
@@ -45,98 +45,121 @@ public class CredentialService {
      * Create a new credential.
      */
     public Map<String, Object> create(Credential input, String createdBy) {
-        List<Credential> credentials = new ArrayList<>(storageService.readList(CREDENTIALS_PATH, Credential.class));
-
         if (input.getName() == null || input.getName().isBlank()) {
             throw new CredentialException("Credential name is required");
         }
-
         if (input.getType() == null) {
             throw new CredentialException("Credential type is required");
         }
 
-        // Check duplicate name
-        boolean exists = credentials.stream().anyMatch(c -> c.getName().equalsIgnoreCase(input.getName()));
-        if (exists) {
-            throw new CredentialException("Credential '" + input.getName() + "' already exists");
-        }
+        final Credential[] created = new Credential[1];
+        final CredentialException[] error = new CredentialException[1];
 
-        Credential credential = new Credential(input.getName(), input.getDescription(), input.getType(), createdBy);
-
-        // Copy type-specific fields
-        switch (input.getType()) {
-            case USERNAME_PASSWORD -> {
-                credential.setUsername(input.getUsername());
-                credential.setPassword(input.getPassword());
+        // Mutate credentials inside SqliteStorageService.updateList so concurrent writes cannot drop credentials.
+        // Prevents lost-update races when multiple administrators create credentials simultaneously.
+        storageService.updateList(CREDENTIALS_PATH, Credential.class, credentials -> {
+            boolean exists = credentials.stream().anyMatch(c -> c.getName().equalsIgnoreCase(input.getName()));
+            if (exists) {
+                error[0] = new CredentialException("Credential '" + input.getName() + "' already exists");
+                return credentials;
             }
-            case SECRET_TEXT -> credential.setSecretText(input.getSecretText());
-            case SSH_KEY -> {
-                credential.setSshKey(input.getSshKey());
-                credential.setSshPassphrase(input.getSshPassphrase());
+
+            Credential credential = new Credential(input.getName(), input.getDescription(), input.getType(), createdBy);
+            switch (input.getType()) {
+                case USERNAME_PASSWORD -> {
+                    credential.setUsername(input.getUsername());
+                    credential.setPassword(input.getPassword());
+                }
+                case SECRET_TEXT -> credential.setSecretText(input.getSecretText());
+                case SSH_KEY -> {
+                    credential.setSshKey(input.getSshKey());
+                    credential.setSshPassphrase(input.getSshPassphrase());
+                }
+                case TOKEN -> credential.setToken(input.getToken());
             }
-            case TOKEN -> credential.setToken(input.getToken());
+
+            credentials.add(credential);
+            created[0] = credential;
+            log.info("Created credential '{}' (id: {}, type: {})", credential.getName(), credential.getId(), credential.getType());
+            return credentials;
+        });
+
+        if (error[0] != null) {
+            throw error[0];
         }
-
-        credentials.add(credential);
-        storageService.write(CREDENTIALS_PATH, credentials);
-
-        log.info("Created credential '{}' (id: {}, type: {})", credential.getName(), credential.getId(), credential.getType());
-        return sanitize(credential);
+        return sanitize(created[0]);
     }
 
     /**
      * Update a credential.
      */
     public Map<String, Object> update(String id, Credential input) {
-        List<Credential> credentials = new ArrayList<>(storageService.readList(CREDENTIALS_PATH, Credential.class));
+        final Credential[] updated = new Credential[1];
+        final CredentialException[] error = new CredentialException[1];
 
-        Credential credential = credentials.stream()
-                .filter(c -> c.getId().equals(id))
-                .findFirst()
-                .orElseThrow(() -> new CredentialException("Credential not found"));
+        storageService.updateList(CREDENTIALS_PATH, Credential.class, credentials -> {
+            Credential credential = credentials.stream()
+                    .filter(c -> c.getId().equals(id))
+                    .findFirst()
+                    .orElse(null);
 
-        if (input.getName() != null && !input.getName().isBlank()) {
-            // Check name conflict
-            if (!input.getName().equalsIgnoreCase(credential.getName())) {
-                boolean conflict = credentials.stream()
-                        .filter(c -> !c.getId().equals(id))
-                        .anyMatch(c -> c.getName().equalsIgnoreCase(input.getName()));
-                if (conflict) {
-                    throw new CredentialException("Credential '" + input.getName() + "' already exists");
-                }
+            if (credential == null) {
+                error[0] = new CredentialException("Credential not found");
+                return credentials;
             }
-            credential.setName(input.getName());
+
+            if (input.getName() != null && !input.getName().isBlank()) {
+                if (!input.getName().equalsIgnoreCase(credential.getName())) {
+                    boolean conflict = credentials.stream()
+                            .filter(c -> !c.getId().equals(id))
+                            .anyMatch(c -> c.getName().equalsIgnoreCase(input.getName()));
+                    if (conflict) {
+                        error[0] = new CredentialException("Credential '" + input.getName() + "' already exists");
+                        return credentials;
+                    }
+                }
+                credential.setName(input.getName());
+            }
+
+            if (input.getDescription() != null) credential.setDescription(input.getDescription());
+
+            if (input.getUsername() != null) credential.setUsername(input.getUsername());
+            if (input.getPassword() != null && !input.getPassword().equals(MASKED)) credential.setPassword(input.getPassword());
+            if (input.getSecretText() != null && !input.getSecretText().equals(MASKED)) credential.setSecretText(input.getSecretText());
+            if (input.getSshKey() != null && !input.getSshKey().equals(MASKED)) credential.setSshKey(input.getSshKey());
+            if (input.getSshPassphrase() != null && !input.getSshPassphrase().equals(MASKED)) credential.setSshPassphrase(input.getSshPassphrase());
+            if (input.getToken() != null && !input.getToken().equals(MASKED)) credential.setToken(input.getToken());
+
+            credential.setUpdatedAt(Instant.now());
+            updated[0] = credential;
+            log.info("Updated credential '{}' (id: {})", credential.getName(), id);
+            return credentials;
+        });
+
+        if (error[0] != null) {
+            throw error[0];
         }
-
-        if (input.getDescription() != null) credential.setDescription(input.getDescription());
-
-        // Update secret fields (only if provided — not masked placeholder)
-        if (input.getUsername() != null) credential.setUsername(input.getUsername());
-        if (input.getPassword() != null && !input.getPassword().equals(MASKED)) credential.setPassword(input.getPassword());
-        if (input.getSecretText() != null && !input.getSecretText().equals(MASKED)) credential.setSecretText(input.getSecretText());
-        if (input.getSshKey() != null && !input.getSshKey().equals(MASKED)) credential.setSshKey(input.getSshKey());
-        if (input.getSshPassphrase() != null && !input.getSshPassphrase().equals(MASKED)) credential.setSshPassphrase(input.getSshPassphrase());
-        if (input.getToken() != null && !input.getToken().equals(MASKED)) credential.setToken(input.getToken());
-
-        credential.setUpdatedAt(Instant.now());
-        storageService.write(CREDENTIALS_PATH, credentials);
-
-        log.info("Updated credential '{}' (id: {})", credential.getName(), id);
-        return sanitize(credential);
+        return sanitize(updated[0]);
     }
 
     /**
      * Delete a credential.
      */
     public void delete(String id) {
-        List<Credential> credentials = new ArrayList<>(storageService.readList(CREDENTIALS_PATH, Credential.class));
-        boolean removed = credentials.removeIf(c -> c.getId().equals(id));
-        if (!removed) {
-            throw new CredentialException("Credential not found");
-        }
+        final CredentialException[] error = new CredentialException[1];
+        storageService.updateList(CREDENTIALS_PATH, Credential.class, credentials -> {
+            boolean removed = credentials.removeIf(c -> c.getId().equals(id));
+            if (!removed) {
+                error[0] = new CredentialException("Credential not found");
+            } else {
+                log.info("Deleted credential (id: {})", id);
+            }
+            return credentials;
+        });
 
-        storageService.write(CREDENTIALS_PATH, credentials);
-        log.info("Deleted credential (id: {})", id);
+        if (error[0] != null) {
+            throw error[0];
+        }
     }
 
     /**

@@ -1,14 +1,33 @@
-
-
 interface RequestOptions extends Omit<RequestInit, "body"> {
   body?: unknown;
+}
+
+const AUTH_CHANNEL_NAME = "conduit_auth";
+
+let accessToken: string | null = null;
+let refreshPromise: Promise<boolean> | null = null;
+
+/**
+ * Broadcast login/logout events across browser tabs without storing tokens in localStorage.
+ */
+export function notifyAuthChange(type: "login" | "logout") {
+  // Use BroadcastChannel instead of localStorage events so access tokens remain strictly in JS memory.
+  // Tabs stay synchronized on sign-in and sign-out without exposing JWTs to XSS localStorage reads.
+  if (typeof BroadcastChannel !== "undefined") {
+    const channel = new BroadcastChannel(AUTH_CHANNEL_NAME);
+    channel.postMessage({ type });
+    channel.close();
+  }
+}
+
+export function getAuthChannelName(): string {
+  return AUTH_CHANNEL_NAME;
 }
 
 /**
  * Fetch wrapper for backend API calls.
  * - Auto-sets Content-Type and Authorization header
- * - Handles token refresh on 401
- * - Transparently encrypts bodies and decrypts responses if enabled
+ * - Deduplicates concurrent 401 token refreshes
  * - Throws with error message from backend
  */
 export async function apiFetch<T>(
@@ -27,7 +46,9 @@ export async function apiFetch<T>(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const outBody = body ? JSON.stringify(body) : undefined;
+  // Serialize any explicitly defined body including falsy values like false or 0.
+  // Prevents boolean/numeric request payloads from being silently dropped.
+  const outBody = body !== undefined ? JSON.stringify(body) : undefined;
 
   let response: Response;
   try {
@@ -38,20 +59,18 @@ export async function apiFetch<T>(
       credentials: "include",
     });
   } catch {
-    clearAccessToken();
-    if (typeof window !== "undefined" && window.location.pathname !== "/login") {
-      window.location.href = "/login";
-    }
+    // Preserve in-memory auth state on transient network errors or aborted requests instead of logging the user out.
+    // Callers can surface a connectivity error and retry without losing the active session.
     throw new Error("Backend not connected");
   }
 
-  // Handle 401 — try refresh
+  // Handle 401 — deduplicate concurrent refresh calls
   if (response.status === 401 && !path.includes("/auth/")) {
     const refreshed = await tryRefreshToken();
     if (refreshed) {
       const newToken = getAccessToken();
       if (newToken) headers["Authorization"] = `Bearer ${newToken}`;
-      
+
       const retryResponse = await fetch(`${path}`, {
         ...rest,
         headers,
@@ -63,9 +82,8 @@ export async function apiFetch<T>(
         const errorObj = await retryResponse.json().catch(() => ({}));
         throw new Error(errorObj.error || `Request failed: ${retryResponse.status}`);
       }
-      
-      const retryResult = await retryResponse.json();
-      return retryResult;
+
+      return await parseResponseBody<T>(retryResponse);
     }
 
     clearAccessToken();
@@ -80,46 +98,60 @@ export async function apiFetch<T>(
     throw new Error(errorObj.error || `Request failed: ${response.status}`);
   }
 
-  return await response.json();
+  return await parseResponseBody<T>(response);
 }
 
-// --- Token storage (in memory + localStorage for multi-tab sync) ---
+async function parseResponseBody<T>(response: Response): Promise<T> {
+  // Handle 204 No Content and empty response bodies safely instead of throwing a JSON SyntaxError.
+  // Endpoints that return empty bodies resolve cleanly as undefined.
+  if (response.status === 204 || response.headers.get("content-length") === "0") {
+    return undefined as T;
+  }
+  const text = await response.text();
+  if (!text) {
+    return undefined as T;
+  }
+  return JSON.parse(text) as T;
+}
 
-let accessToken: string | null = null;
+// --- Token storage (strictly in memory) ---
 
 export function setAccessToken(token: string) {
   accessToken = token;
-  if (typeof window !== "undefined") {
-    localStorage.setItem("conduit_access_token", token);
-  }
 }
 
 export function getAccessToken(): string | null {
-  if (typeof window !== "undefined") {
-    accessToken = localStorage.getItem("conduit_access_token");
-  }
   return accessToken;
 }
 
 export function clearAccessToken() {
   accessToken = null;
-  if (typeof window !== "undefined") {
-    localStorage.removeItem("conduit_access_token");
-  }
 }
 
 async function tryRefreshToken(): Promise<boolean> {
-  try {
-    const response = await fetch(`/api/auth/refresh`, {
-      method: "POST",
-      credentials: "include",
-    });
-    if (!response.ok) return false;
-
-    const data = await response.json();
-    setAccessToken(data.accessToken);
-    return true;
-  } catch {
-    return false;
+  // Coalesce concurrent 401 refresh attempts into a single in-flight request so rotated refresh tokens do not race and fail.
+  // All parallel requests await the same new access token before retrying.
+  if (refreshPromise) {
+    return refreshPromise;
   }
+
+  refreshPromise = (async () => {
+    try {
+      const response = await fetch(`/api/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!response.ok) return false;
+
+      const data = await response.json();
+      setAccessToken(data.accessToken);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
 }

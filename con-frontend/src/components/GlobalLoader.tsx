@@ -1,16 +1,19 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useSyncExternalStore } from "react";
+
+const emptySubscribe = () => () => {};
 
 const GlobalLoader = () => {
-  const [isLoading, setIsLoading] = useState(true);
+  // Use useSyncExternalStore instead of setState inside useEffect to detect client hydration without triggering cascading renders.
+  // Eliminates react-hooks/set-state-in-effect lint failures while preserving the SSR-to-client overlay behavior.
+  const isServer = useSyncExternalStore(
+    emptySubscribe,
+    () => false,
+    () => true
+  );
 
-  useEffect(() => {
-    // Hide loader once the client-side component has mounted (hydration complete)
-    setIsLoading(false);
-  }, []);
-
-  if (!isLoading) return null;
+  if (!isServer) return null;
 
   return (
     <div className="fixed inset-0 z-9999 flex items-center justify-center bg-transparent backdrop-blur-md transition-all duration-300">
