@@ -1,4 +1,40 @@
 services:
+  # Provide an isolated Docker-in-Docker daemon on the private compose network so pipeline Docker stages run safely without host socket exposure.
+  # Shares the persistent conduit-data path with conduit-backend so container bind mounts at /home/conduit/.conduit resolve identically.
+  docker-dind:
+    image: docker:27-dind
+    container_name: conduit-dind
+    privileged: true
+    environment:
+      - DOCKER_TLS_CERTDIR=
+    volumes:
+      - conduit-data:/home/conduit/.conduit
+      - conduit-dind-cache:/var/lib/docker
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    networks:
+      - conduit-net
+
+  # Register QEMU user-space binfmt handlers in the kernel once DinD starts so pipelines can run amd64, arm64, arm/v7, and riscv64 images.
+  # Runs as a one-shot initialization container and exits after registering multi-architecture emulators.
+  docker-binfmt:
+    image: tonistiigi/binfmt:latest
+    container_name: conduit-binfmt
+    privileged: true
+    command: ["--install", "all"]
+    environment:
+      - DOCKER_HOST=tcp://docker-dind:2375
+    depends_on:
+      docker-dind:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - conduit-net
+
   conduit-backend:
     container_name: conduit-backend
     build:
@@ -11,6 +47,12 @@ services:
       - CONDUIT_DATA_DIR=/home/conduit/.conduit
       - CONDUIT_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
       - CONDUIT_COOKIE_SECURE=false
+      # Point docker CLI and Buildx calls inside conduit-backend at the internal DinD daemon sidecar.
+      # Allows Docker builds, pushes, and multi-arch runner containers without mounting /var/run/docker.sock.
+      - DOCKER_HOST=tcp://docker-dind:2375
+    depends_on:
+      docker-dind:
+        condition: service_healthy
     # Persist SQLite DB, conduit.yml keys, and run workspaces in a named volume across container recreations.
     # Prevents losing users, credentials, pipelines, and encryption keys on docker compose down/up.
     volumes:
@@ -34,6 +76,7 @@ services:
 
 volumes:
   conduit-data:
+  conduit-dind-cache:
 
 networks:
   conduit-net:

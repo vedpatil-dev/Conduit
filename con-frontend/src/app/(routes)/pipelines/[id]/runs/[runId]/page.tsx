@@ -1,90 +1,103 @@
 "use client";
 
-import { useRef, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Activity,
+  Clock,
+  GitBranch,
+  Loader2,
+  Play,
+  RotateCw,
+  Server,
+  StopCircle,
+  User as UserIcon,
+  Workflow,
+} from "lucide-react";
 import { getPipeline } from "@/lib/pipelines";
 import {
   cancelRun,
   createRunStreamTicket,
   getRun,
-  RUN_STATUS_COLORS,
+  triggerPipeline,
   type Run,
 } from "@/lib/runs";
-import PipelineGraph from "@/components/PipelineGraph";
 import {
-  Activity,
-  Terminal,
-  StopCircle,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
+  getReconnectDelayMs,
+  nextSseState,
+  shouldStreamRun,
+  type SseConnectionState,
+} from "@/lib/sse-reconnect";
+import { formatDateTime, formatDuration } from "@/lib/format";
+import { canTriggerOrCancelRuns } from "@/lib/permissions";
+import { useAuthStore } from "@/store/index";
+import { useToastStore } from "@/store/useToast";
 import { PageHeader } from "@/components/ui/page-header";
+import { Button } from "@/components/ui/button";
 import { FeedbackAlert } from "@/components/ui/feedback-alert";
+import { Skeleton } from "@/components/ui/skeleton";
+import { RunStatusBadge } from "@/components/shared/StatusBadge";
+import { ExecutionGraph } from "@/components/executions/ExecutionGraph";
+import { ExecutionTimeline } from "@/components/executions/ExecutionTimeline";
+import { ExecutionLogViewer } from "@/components/executions/ExecutionLogViewer";
 
-function formatDuration(ms: number) {
-  if (ms < 1000) return `${ms}ms`;
-  const sec = Math.floor(ms / 1000);
-  if (sec < 60) return `${sec}s`;
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${m}m ${s}s`;
-}
-
-function formatDate(dateStr?: string) {
-  if (!dateStr) return "—";
-  return new Date(dateStr).toLocaleString("en-US", {
-    month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit"
-  });
-}
-
+// Render the real-time execution monitoring view with interactive graph, step timeline, and virtualized terminal.
+// Preserves the single-use POST /stream-ticket SSE authentication flow without ever placing JWTs in URLs.
 export default function RunDetailPage() {
   const params = useParams();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const user = useAuthStore((s) => s.user);
+  const toast = useToastStore((s) => s.toast);
+  const canControlRun = canTriggerOrCancelRuns(user?.role);
+
   const pipelineId = params.id as string;
   const runId = params.runId as string;
 
-  const logContainerRef = useRef<HTMLDivElement>(null);
   const lastStatusRef = useRef<string | undefined>(undefined);
+  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+  const [sseState, setSseState] = useState<SseConnectionState>("idle");
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [isRerunning, setIsRerunning] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const { data: pipeline, isLoading: isPipelineLoading, error: pipelineError } = useQuery({
+  const {
+    data: pipeline,
+    isLoading: isPipelineLoading,
+    error: pipelineError,
+  } = useQuery({
     queryKey: ["pipeline", pipelineId],
     queryFn: () => getPipeline(pipelineId),
   });
 
-  const { data: run, isLoading: isRunLoading, error: runError } = useQuery({
+  const {
+    data: run,
+    isLoading: isRunLoading,
+    error: runError,
+  } = useQuery({
     queryKey: ["run", runId],
     queryFn: () => getRun(runId),
   });
 
-  const totalLogLines = run?.stageResults?.reduce((acc, s) => acc + (s.logs?.length || 0), 0) ?? 0;
-
-  // Auto-scroll only when new log lines arrive and the user is already near the bottom of the terminal.
-  // Allows operators to scroll up and inspect earlier build output without getting yanked back down on every render.
-  useEffect(() => {
-    const el = logContainerRef.current;
-    if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (distanceFromBottom < 80) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [totalLogLines]);
-
   const runStatus = run?.status;
 
-  // Listen to real-time build updates via a single-use SSE ticket.
   useEffect(() => {
-    if (runStatus && runStatus !== "QUEUED" && runStatus !== "RUNNING") {
+    if (!shouldStreamRun(runStatus)) {
+      setSseState("completed");
       return;
     }
 
     let cancelled = false;
     let eventSource: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
 
-    // Request a single-use ticket and invalidate the pipeline runs list only when the run status changes.
-    // Prevents leaking JWTs in stream URLs and avoids flooding GET /api/runs on every 500ms log flush.
+    // Issue a single-use short-lived SSE ticket per connection attempt so EventSource never leaks bearer tokens.
+    // Applies bounded exponential backoff on transient errors and completes once the run finishes.
     const connect = async () => {
+      setSseState((prev) => nextSseState(prev, "start"));
       try {
         const { ticket } = await createRunStreamTicket(runId);
         if (cancelled) return;
@@ -93,13 +106,23 @@ export default function RunDetailPage() {
           `/api/runs/${encodeURIComponent(runId)}/stream?ticket=${encodeURIComponent(ticket)}`
         );
 
+        eventSource.onopen = () => {
+          attempt = 0;
+          setSseState((prev) => nextSseState(prev, "open"));
+        };
+
         eventSource.onmessage = (event) => {
           try {
             const updatedRun: Run = JSON.parse(event.data);
             queryClient.setQueryData(["run", runId], updatedRun);
+            if (!shouldStreamRun(updatedRun.status)) {
+              setSseState("completed");
+            }
             if (lastStatusRef.current !== updatedRun.status) {
               lastStatusRef.current = updatedRun.status;
               queryClient.invalidateQueries({ queryKey: ["runs", pipelineId] });
+              queryClient.invalidateQueries({ queryKey: ["runs"] });
+              queryClient.invalidateQueries({ queryKey: ["pipeline", pipelineId] });
             }
           } catch (e) {
             console.error("Failed to parse SSE event", e);
@@ -110,13 +133,19 @@ export default function RunDetailPage() {
           eventSource?.close();
           eventSource = null;
           if (!cancelled) {
+            setSseState((prev) => nextSseState(prev, "error"));
             queryClient.invalidateQueries({ queryKey: ["run", runId] });
-            reconnectTimer = setTimeout(connect, 2000);
+            const delay = getReconnectDelayMs(attempt);
+            attempt += 1;
+            reconnectTimer = setTimeout(connect, delay);
           }
         };
       } catch {
         if (!cancelled) {
-          reconnectTimer = setTimeout(connect, 3000);
+          setSseState((prev) => nextSseState(prev, "error"));
+          const delay = getReconnectDelayMs(attempt);
+          attempt += 1;
+          reconnectTimer = setTimeout(connect, delay);
         }
       }
     };
@@ -130,122 +159,273 @@ export default function RunDetailPage() {
     };
   }, [runId, runStatus, queryClient, pipelineId]);
 
-  const isLoading = isPipelineLoading || isRunLoading;
-  const errorObj = pipelineError || runError;
-  const displayError = errorObj instanceof Error ? errorObj.message : errorObj ? "Failed to load data" : null;
-
-  let progressPct = 0;
-  if (run?.status === "RUNNING" && pipeline) {
-    const total = Math.max(pipeline.stages?.length || 0, pipeline.buildSteps?.length || 0, run.stageResults?.length || 1);
-    const completed = run.stageResults?.filter((r) => r.status === "PASSED" || r.status === "FAILED").length || 0;
-    const hasRunning = run.stageResults?.some((r) => r.status === "RUNNING");
-    const current = hasRunning ? 0.5 : 0;
-    progressPct = Math.min(Math.round(((completed + current) / total) * 100), 96);
-  }
-
   const handleCancel = async () => {
     if (!run) return;
+    setIsCancelling(true);
+    setActionError(null);
     try {
       await cancelRun(run.id);
-      queryClient.invalidateQueries({ queryKey: ["run", runId] });
-      queryClient.invalidateQueries({ queryKey: ["runs", pipelineId] });
+      toast({
+        title: "Execution cancelled",
+        description: `Run #${run.id.slice(0, 8)}`,
+        variant: "warning",
+      });
+      await queryClient.invalidateQueries({ queryKey: ["run", runId] });
+      await queryClient.invalidateQueries({ queryKey: ["runs", pipelineId] });
+      await queryClient.invalidateQueries({ queryKey: ["runs"] });
     } catch (err) {
-      console.error(err);
+      setActionError(err instanceof Error ? err.message : "Failed to cancel run");
+    } finally {
+      setIsCancelling(false);
     }
   };
 
+  const handleRerun = async () => {
+    if (!pipeline) return;
+    setIsRerunning(true);
+    setActionError(null);
+    try {
+      const nextRun = await triggerPipeline(pipeline.id);
+      toast({
+        title: "Pipeline re-triggered",
+        description: `Run #${nextRun.id.slice(0, 8)} started`,
+        variant: "success",
+      });
+      await queryClient.invalidateQueries({ queryKey: ["runs", pipelineId] });
+      await queryClient.invalidateQueries({ queryKey: ["runs"] });
+      router.push(`/pipelines/${pipeline.id}/runs/${nextRun.id}`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to re-run pipeline");
+    } finally {
+      setIsRerunning(false);
+    }
+  };
+
+  const isLoading = isPipelineLoading || isRunLoading;
+  const errorObj = pipelineError || runError;
+  const loadError =
+    actionError ||
+    (errorObj instanceof Error
+      ? errorObj.message
+      : errorObj
+        ? "Failed to load execution details"
+        : null);
+
   if (isLoading && (!pipeline || !run)) {
     return (
-      <div className="flex items-center justify-center h-[50vh] text-muted-foreground">
-        Loading run details...
+      <div className="space-y-6">
+        <Skeleton className="h-16 w-full rounded-lg" />
+        <Skeleton className="h-36 w-full rounded-lg" />
+        <Skeleton className="h-[460px] w-full rounded-lg" />
       </div>
     );
   }
 
-  if (displayError || !pipeline || !run) {
+  if (!pipeline || !run) {
     return (
-      <FeedbackAlert message={displayError || "Run not found"} type="error" />
+      <div className="space-y-4">
+        <FeedbackAlert message={loadError || "Run not found"} type="error" />
+        <Button variant="outline" onClick={() => router.push(`/pipelines/${pipelineId}`)}>
+          Back to Pipeline
+        </Button>
+      </div>
     );
   }
 
+  const totalStages = Math.max(
+    pipeline.stages?.length || 0,
+    pipeline.buildSteps?.length || 0,
+    run.stageResults?.length || 1
+  );
+  const completedStages =
+    run.stageResults?.filter((r) => r.status === "PASSED" || r.status === "FAILED")
+      .length || 0;
+  const passedStages =
+    run.stageResults?.filter((r) => r.status === "PASSED").length || 0;
+  const hasRunningStage = run.stageResults?.some((r) => r.status === "RUNNING");
+  const progressPct =
+    run.status === "RUNNING"
+      ? Math.min(
+          Math.round(((completedStages + (hasRunningStage ? 0.5 : 0)) / totalStages) * 100),
+          96
+        )
+      : 100;
+
+  const isLive = shouldStreamRun(run.status);
+
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12">
+    <div className="space-y-6 max-w-7xl mx-auto">
       <PageHeader
+        onBack={() => router.push(`/pipelines/${pipelineId}`)}
         title={
-          <div className="flex items-center gap-3">
+          <span className="flex flex-wrap items-center gap-2.5">
             <span>{pipeline.name}</span>
-            <span className="text-muted-foreground font-normal text-lg">#{run.id.substring(0, 6)}</span>
-            {run.status === "RUNNING" ? (
-              <div className="flex items-center gap-3 w-32 ml-2">
-                <div className="flex-1 h-2 bg-cyan-100 dark:bg-cyan-900/30 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-cyan-500 transition-all duration-500 ease-out rounded-full shadow-[0_0_8px_rgba(6,182,212,0.6)]"
-                    style={{ width: `${progressPct}%` }}
-                  />
-                </div>
-                <span className="text-[11px] font-bold text-cyan-600 dark:text-cyan-400 tabular-nums">
-                  {progressPct}%
-                </span>
-              </div>
-            ) : (
-              <span className={`inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${RUN_STATUS_COLORS[run.status] || ""}`}>
-                {run.status}
+            <span className="text-base font-mono font-normal text-foreground-muted">
+              #{run.id.slice(0, 8)}
+            </span>
+            <RunStatusBadge status={run.status} />
+          </span>
+        }
+        description={
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground-secondary mt-1">
+            <span className="inline-flex items-center gap-1 font-mono">
+              <GitBranch className="h-3.5 w-3.5 text-foreground-muted" />
+              {run.branch || pipeline.branch || "main"}
+            </span>
+            <span className="inline-flex items-center gap-1 font-mono">
+              <Clock className="h-3.5 w-3.5 text-foreground-muted" />
+              {formatDateTime(run.startedAt)}
+            </span>
+            <span className="inline-flex items-center gap-1 font-mono">
+              <UserIcon className="h-3.5 w-3.5 text-foreground-muted" />
+              {run.triggeredBy || "system"} ({run.trigger || "MANUAL"})
+            </span>
+            {/* Display claimed remote agent host and CPU architecture on agent-dispatched runs. */}
+            {/* Helps operators diagnose OS- or architecture-specific failures directly from run logs. */}
+            {run.executionMode === "AGENT" && (
+              <span className="inline-flex items-center gap-1 font-mono">
+                <Server className="h-3.5 w-3.5 text-foreground-muted" />
+                {run.agentName
+                  ? `${run.agentName}${run.agentOs && run.agentArch ? ` (${run.agentOs}/${run.agentArch})` : ""}`
+                  : "Waiting for agent..."}
               </span>
             )}
           </div>
         }
-        description={
-          <p className="text-sm text-muted-foreground mt-1 flex items-center gap-3">
-            <span>{formatDate(run.startedAt)}</span>
-            {run.durationMs > 0 && <span>• {formatDuration(run.durationMs)}</span>}
-          </p>
-        }
-        onBack={() => router.push(`/pipelines/${pipelineId}`)}
       >
-        {(run.status === "QUEUED" || run.status === "RUNNING") && (
-          <Button variant="destructive" onClick={handleCancel} className="gap-2">
-            <StopCircle className="h-4 w-4" /> Cancel Run
+        <Button asChild variant="outline" size="sm" className="gap-1.5">
+          <Link href={`/pipelines/${pipelineId}/editor`}>
+            <Workflow className="h-3.5 w-3.5" />
+            Workflow
+          </Link>
+        </Button>
+
+        {canControlRun && isLive && (
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={handleCancel}
+            disabled={isCancelling}
+            className="gap-1.5"
+          >
+            {isCancelling ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <StopCircle className="h-3.5 w-3.5" />
+            )}
+            Cancel Run
+          </Button>
+        )}
+
+        {canControlRun && !isLive && (
+          <Button
+            size="sm"
+            onClick={handleRerun}
+            disabled={isRerunning || pipeline.status !== "ACTIVE"}
+            className="gap-1.5"
+            title={
+              pipeline.status === "ACTIVE"
+                ? "Trigger a new run of this pipeline"
+                : "Pipeline must be ACTIVE to re-run"
+            }
+          >
+            {isRerunning ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RotateCw className="h-3.5 w-3.5" />
+            )}
+            Re-run
           </Button>
         )}
       </PageHeader>
 
-      <div className="space-y-6">
-        {/* Pipeline Graph */}
-        <div className="border rounded-xl p-6 bg-card space-y-6">
-          <h3 className="text-sm font-semibold text-foreground uppercase tracking-wider flex items-center gap-2">
-            <Activity className="h-4 w-4" /> Execution Graph
-          </h3>
-          <PipelineGraph pipeline={pipeline} stageResults={run.stageResults} />
+      <FeedbackAlert message={loadError} type="error" onClose={() => setActionError(null)} />
+
+      {/* Execution Metadata Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="rounded-lg border border-border bg-surface px-4 py-3">
+          <p className="text-[11px] font-medium text-foreground-muted">Duration</p>
+          <p className="text-sm font-mono font-semibold text-foreground mt-0.5 tabular-nums">
+            {run.status === "RUNNING"
+              ? "In progress..."
+              : formatDuration(run.durationMs)}
+          </p>
         </div>
 
-        {/* Live Terminal Output */}
-        <div className="border rounded-xl bg-black overflow-hidden flex flex-col shadow-inner">
-          <div className="flex items-center gap-2 px-4 py-2 border-b border-border/20 bg-muted/20">
-            <Terminal className="h-4 w-4 text-foreground/70" />
-            <span className="text-xs font-semibold uppercase tracking-wider text-foreground">Terminal Output</span>
-            {run.status === "RUNNING" && <span className="ml-auto flex h-2 w-2 rounded-full bg-green-500 animate-pulse"></span>}
+        <div className="rounded-lg border border-border bg-surface px-4 py-3">
+          <p className="text-[11px] font-medium text-foreground-muted">Stages Passed</p>
+          <p className="text-sm font-mono font-semibold text-foreground mt-0.5 tabular-nums">
+            {passedStages} / {run.stageResults?.length || 0}
+          </p>
+        </div>
+
+        <div className="rounded-lg border border-border bg-surface px-4 py-3">
+          <p className="text-[11px] font-medium text-foreground-muted">Trigger Mode</p>
+          <p className="text-sm font-mono font-semibold text-foreground mt-0.5 flex items-center gap-1.5">
+            <Play className="h-3 w-3 text-primary" />
+            {run.trigger || "MANUAL"}
+          </p>
+        </div>
+
+        <div className="rounded-lg border border-border bg-surface px-4 py-3">
+          <p className="text-[11px] font-medium text-foreground-muted">Progress</p>
+          <div className="flex items-center gap-2 mt-1.5">
+            <div className="flex-1 h-1.5 rounded-full bg-surface-elevated overflow-hidden">
+              <div
+                className={
+                  run.status === "FAILED"
+                    ? "h-full bg-status-error rounded-full transition-all duration-300"
+                    : run.status === "PASSED"
+                      ? "h-full bg-status-success rounded-full transition-all duration-300"
+                      : "h-full bg-status-running rounded-full transition-all duration-300"
+                }
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <span className="text-xs font-mono text-foreground-secondary tabular-nums">
+              {progressPct}%
+            </span>
           </div>
-          <div
-            ref={logContainerRef}
-            className="p-4 text-[13px] leading-relaxed font-mono text-zinc-300 min-h-[400px] max-h-[600px] overflow-y-auto w-full break-normal whitespace-pre-wrap flex flex-col"
-          >
-            {run.stageResults?.length === 0 ? (
-              <div className="text-zinc-500 italic">Initializing workspace...</div>
-            ) : run.stageResults.map((stage) => (
-              <div key={stage.stageId} className="mb-4 last:mb-0">
-                <div className="text-blue-400 font-bold mb-1 border-b border-blue-900/30 pb-1 w-full inline-block">❯ {stage.stageName}</div>
-                {stage.logs && stage.logs.map((log, i) => (
-                  <div key={i} className={`
-                    ${log.includes('[ERROR]') ? 'text-red-400 font-medium' : ''}
-                    ${log.includes('[SUCCESS]') || log.includes('SUCCESS') ? 'text-green-400 font-medium' : ''}
-                    ${log.includes('[INFO]') ? 'text-blue-300' : ''}
-                    ${log.startsWith('> ') ? 'text-yellow-200 opacity-80 mt-2 mb-1' : ''}
-                  `}>{log}</div>
-                ))}
-              </div>
-            ))}
-            {run.status === 'RUNNING' && <div className="animate-pulse w-2 h-4 bg-zinc-400 mt-1"></div>}
-          </div>
+        </div>
+      </div>
+
+      {/* Interactive Execution Graph */}
+      <div className="rounded-xl border border-border bg-surface p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground-muted flex items-center gap-2">
+            <Activity className="h-3.5 w-3.5 text-primary" />
+            Execution Graph
+          </h2>
+          <span className="text-[11px] text-foreground-muted">
+            Click a stage to filter logs
+          </span>
+        </div>
+        <ExecutionGraph
+          pipeline={pipeline}
+          stageResults={run.stageResults}
+          selectedStageId={selectedStageId}
+          onSelectStage={setSelectedStageId}
+        />
+      </div>
+
+      {/* Timeline + Virtualized Terminal */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
+        <div className="xl:col-span-1">
+          <ExecutionTimeline
+            stages={run.stageResults || []}
+            totalDurationMs={run.durationMs}
+            selectedStageId={selectedStageId}
+            onSelectStage={setSelectedStageId}
+          />
+        </div>
+        <div className="xl:col-span-2">
+          <ExecutionLogViewer
+            runId={run.id}
+            stages={run.stageResults || []}
+            selectedStageId={selectedStageId}
+            onSelectStage={setSelectedStageId}
+            sseState={sseState}
+          />
         </div>
       </div>
     </div>

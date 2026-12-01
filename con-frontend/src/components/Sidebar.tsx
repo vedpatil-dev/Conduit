@@ -1,15 +1,14 @@
 "use client";
 
 import React from "react";
-import ThemedLogo from "./ThemedLogo";
-import ThemedIcon from "./ThemedIcon";
-import Link from "next/link"; 
-import { useSidebar } from "@/store/useSidebar";
-import { cn } from "@/lib/utils";
-import { MAIN_LINKS, WORKSPACE_LINKS } from "@/common/constants/routes";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LogOut } from "lucide-react";
+import { LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ConduitLogo } from "@/components/ConduitLogo";
+import { getSidebarSections, type NavItemWithIcon } from "@/common/constants/routes";
+import { useSidebar } from "@/store/useSidebar";
 import { useAuthStore } from "@/store/index";
+import { cn } from "@/lib/utils";
 import {
   Tooltip,
   TooltipContent,
@@ -17,34 +16,51 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 
-
-function SidebarItem({ 
-  item, 
-  isExpanded 
-}: { 
-  item: { name: string; href: string; icon: React.ElementType };
-  isExpanded?: boolean;
+function SidebarItem({
+  item,
+  isExpanded,
+  onNavigate,
+}: {
+  item: NavItemWithIcon;
+  isExpanded: boolean;
+  onNavigate?: () => void;
 }) {
   const pathname = usePathname();
   const Icon = item.icon;
-  
-  const isActive = item.href === "/" 
-    ? pathname === "/" 
-    : pathname?.startsWith(item.href);
+
+  // Match active route including nested paths while keeping /pipelines/new and /executions distinct.
+  // Highlights the exact workspace section an operator is currently working inside.
+  const isActive =
+    item.href === "/dashboard"
+      ? pathname === "/dashboard" || pathname === "/"
+      : item.href === "/pipelines"
+        ? pathname.startsWith("/pipelines") && !pathname.includes("/runs/")
+        : pathname.startsWith(item.href);
 
   const linkContent = (
-    <Link 
-      href={item.href} 
+    <Link
+      href={item.href}
+      onClick={onNavigate}
+      aria-current={isActive ? "page" : undefined}
       className={cn(
-        "py-2 text-sm flex items-center gap-2 cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground", 
-        isExpanded ? "px-4" : "px-0 justify-center",
-        isActive 
-          ? "text-foreground bg-accent/50 font-medium" + (isExpanded ? " border-r-2 border-primary" : "") 
-          : "text-muted-foreground"
+        "relative flex items-center gap-2.5 rounded-lg py-2 text-[13px] transition-colors duration-120",
+        isExpanded ? "px-3 mx-2.5" : "mx-2 justify-center px-0",
+        isActive
+          ? "bg-accent-soft text-foreground font-medium"
+          : "text-foreground-secondary hover:bg-surface-hover hover:text-foreground"
       )}
     >
-      <Icon className="w-5 h-5 shrink-0" strokeWidth={1.5} />
-      {isExpanded && <span className="whitespace-nowrap">{item.name}</span>}
+      {isActive && (
+        <span
+          aria-hidden="true"
+          className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-primary"
+        />
+      )}
+      <Icon
+        className={cn("h-4 w-4 shrink-0", isActive ? "text-primary" : "text-foreground-muted")}
+        strokeWidth={1.75}
+      />
+      {isExpanded && <span className="truncate">{item.name}</span>}
     </Link>
   );
 
@@ -52,10 +68,8 @@ function SidebarItem({
 
   return (
     <Tooltip delayDuration={0}>
-      <TooltipTrigger asChild>
-        {linkContent}
-      </TooltipTrigger>
-      <TooltipContent side="right">
+      <TooltipTrigger asChild>{linkContent}</TooltipTrigger>
+      <TooltipContent side="right" className="text-xs">
         {item.name}
       </TooltipContent>
     </Tooltip>
@@ -81,80 +95,179 @@ function SidebarUserProfile({ isExpanded }: { isExpanded: boolean }) {
       <Tooltip delayDuration={0}>
         <TooltipTrigger asChild>
           <button
+            type="button"
             onClick={() => router.push("/settings")}
-            className="flex items-center justify-center py-2 text-muted-foreground hover:text-foreground transition-colors"
+            aria-label={`${user.username} profile`}
+            className="flex items-center justify-center w-full py-2.5 text-foreground-secondary hover:text-foreground transition-colors cursor-pointer"
           >
-            <div className="h-8 w-8 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold">
+            <div className="size-8 rounded-lg bg-accent-soft border border-accent-border text-primary flex items-center justify-center text-xs font-semibold">
               {initials}
             </div>
           </button>
         </TooltipTrigger>
-        <TooltipContent side="right">
-          {user.username} · Profile
+        <TooltipContent side="right" className="text-xs">
+          {user.username} · {user.role}
         </TooltipContent>
       </Tooltip>
     );
   }
 
   return (
-    <div className="px-3 py-2 flex items-center gap-2">
-      <div className="h-8 w-8 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold shrink-0">
-        {initials}
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-foreground truncate">{user.username}</p>
-        <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">{user.role}</p>
-      </div>
+    <div className="px-3 py-2.5 flex items-center gap-2.5 w-full">
       <button
-        onClick={handleLogout}
-        className="p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0"
-        title="Sign out"
+        type="button"
+        onClick={() => router.push("/settings")}
+        className="flex items-center gap-2.5 flex-1 min-w-0 text-left rounded-md p-1 -m-1 hover:bg-surface-hover transition-colors cursor-pointer"
       >
-        <LogOut className="h-4 w-4" />
+        <div className="size-8 rounded-lg bg-accent-soft border border-accent-border text-primary flex items-center justify-center text-xs font-semibold shrink-0">
+          {initials}
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-[13px] font-medium text-foreground truncate leading-tight">
+            {user.username}
+          </p>
+          <p className="text-[10px] text-foreground-muted uppercase tracking-wider font-mono mt-0.5">
+            {user.role}
+          </p>
+        </div>
       </button>
+      <Tooltip delayDuration={0}>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            onClick={handleLogout}
+            aria-label="Sign out"
+            className="p-1.5 rounded-md text-foreground-muted hover:text-status-error hover:bg-status-error/10 transition-colors shrink-0 cursor-pointer"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="top" className="text-xs">
+          Sign out
+        </TooltipContent>
+      </Tooltip>
     </div>
   );
 }
 
-export function SidebarContent({ isExpanded = true }: { isExpanded?: boolean }) {
+export function SidebarContent({
+  isExpanded = true,
+  onNavigate,
+  showCollapseToggle = false,
+}: {
+  isExpanded?: boolean;
+  onNavigate?: () => void;
+  showCollapseToggle?: boolean;
+}) {
+  const user = useAuthStore((s) => s.user);
+  const toggle = useSidebar((s) => s.toggle);
+  const { workspace, admin } = getSidebarSections(user?.role);
+
   return (
     <TooltipProvider>
-      <Link href="/" className={cn("border-b flex items-center h-10 shrink-0 transition-all duration-300", isExpanded ? "px-4" : "px-0 justify-center")}>
-        {isExpanded ? <ThemedLogo className="h-16 shrink-0 top-0 left-0 absolute" /> : <ThemedIcon className="h-8 w-8 shrink-0" />}
-      </Link>
+      <div
+        className={cn(
+          "h-14 border-b border-border flex items-center shrink-0 transition-all duration-180",
+          isExpanded ? "px-4 justify-between" : "px-0 justify-center"
+        )}
+      >
+        <Link
+          href="/dashboard"
+          onClick={onNavigate}
+          className="flex items-center outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+        >
+          <ConduitLogo showWordmark={isExpanded} size="md" />
+        </Link>
+        {showCollapseToggle && isExpanded && (
+          <button
+            type="button"
+            onClick={toggle}
+            aria-label="Collapse sidebar"
+            className="p-1.5 rounded-md text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors cursor-pointer"
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </button>
+        )}
+      </div>
 
-      <nav className="flex-1 overflow-y-auto space-y-1 py-2 overflow-x-hidden">
-        {MAIN_LINKS.map(item => (
-          <SidebarItem key={item.name} item={item} isExpanded={isExpanded} />
-        ))}
+      <nav aria-label="Primary navigation" className="flex-1 overflow-y-auto py-3 space-y-4">
+        <div className="space-y-0.5">
+          {isExpanded ? (
+            <div className="px-4 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-foreground-muted">
+              Workspace
+            </div>
+          ) : (
+            <div className="sr-only">Workspace</div>
+          )}
+          {workspace.map((item) => (
+            <SidebarItem
+              key={item.id}
+              item={item}
+              isExpanded={isExpanded}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </div>
 
-        {isExpanded && <div className="text-[11px] text-muted-foreground/70 px-4 pt-4 pb-1 uppercase tracking-wider font-semibold whitespace-nowrap">Workspace</div>}
-        {!isExpanded && <div className="border-t my-2 mx-4" />}
-
-        {WORKSPACE_LINKS.map(item => (
-          <SidebarItem key={item.name} item={item} isExpanded={isExpanded} />
-        ))}
+        <div className="space-y-0.5">
+          {isExpanded ? (
+            <div className="px-4 pt-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-foreground-muted">
+              Administration
+            </div>
+          ) : (
+            <div className="border-t border-border mx-3 my-2" />
+          )}
+          {admin.map((item) => (
+            <SidebarItem
+              key={item.id}
+              item={item}
+              isExpanded={isExpanded}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </div>
       </nav>
 
-      {/* User profile at bottom */}
-      <div className="border-t w-full flex justify-center">
+      {showCollapseToggle && !isExpanded && (
+        <div className="px-2 pb-2 flex justify-center">
+          <Tooltip delayDuration={0}>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={toggle}
+                aria-label="Expand sidebar"
+                className="p-2 rounded-md text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors cursor-pointer"
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right" className="text-xs">
+              Expand sidebar
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      )}
+
+      <div className="border-t border-border w-full flex justify-center bg-surface">
         <SidebarUserProfile isExpanded={isExpanded} />
       </div>
     </TooltipProvider>
   );
 }
 
+// Render the fixed 240px/64px desktop sidebar using surface and border tokens.
+// Matches the 150-200ms collapse transition budget while remaining hidden on mobile viewports.
 export function Sidebar() {
   const { isExpanded } = useSidebar();
-  
+
   return (
-    <aside 
+    <aside
       className={cn(
-        "fixed left-0 top-0 bottom-0 bg-background border-r py-4 hidden md:flex flex-col z-40 transition-all duration-300",
-        isExpanded ? "w-52" : "w-16"
+        "fixed left-0 top-0 bottom-0 bg-surface border-r border-border hidden md:flex flex-col z-40 transition-all duration-180",
+        isExpanded ? "w-60" : "w-16"
       )}
     >
-      <SidebarContent isExpanded={isExpanded} />
+      <SidebarContent isExpanded={isExpanded} showCollapseToggle />
     </aside>
   );
 }

@@ -1,5 +1,7 @@
 package com.conduit.run;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -8,6 +10,7 @@ import java.util.UUID;
 /**
  * A single execution of a pipeline.
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class Run {
 
     private String id;
@@ -21,6 +24,15 @@ public class Run {
     private Instant finishedAt;
     private long durationMs;
     private String triggeredBy;
+    // Record target and claimed remote agent metadata directly on Run for dispatch matching and execution auditability.
+    // Preserves which OS, CPU architecture, and worker agent executed each historical build.
+    private String executionMode;
+    private String targetAgentId;
+    private List<String> targetAgentLabels = new ArrayList<>();
+    private String agentId;
+    private String agentName;
+    private String agentOs;
+    private String agentArch;
 
     public Run() {
     }
@@ -70,4 +82,27 @@ public class Run {
 
     public String getTriggeredBy() { return triggeredBy; }
     public void setTriggeredBy(String triggeredBy) { this.triggeredBy = triggeredBy; }
+
+    public String getExecutionMode() { return executionMode != null ? executionMode : "LOCAL"; }
+    public void setExecutionMode(String executionMode) { this.executionMode = executionMode; }
+
+    public String getTargetAgentId() { return targetAgentId; }
+    public void setTargetAgentId(String targetAgentId) { this.targetAgentId = targetAgentId; }
+
+    public List<String> getTargetAgentLabels() { return targetAgentLabels; }
+    public void setTargetAgentLabels(List<String> targetAgentLabels) {
+        this.targetAgentLabels = targetAgentLabels != null ? targetAgentLabels : new ArrayList<>();
+    }
+
+    public String getAgentId() { return agentId; }
+    public void setAgentId(String agentId) { this.agentId = agentId; }
+
+    public String getAgentName() { return agentName; }
+    public void setAgentName(String agentName) { this.agentName = agentName; }
+
+    public String getAgentOs() { return agentOs; }
+    public void setAgentOs(String agentOs) { this.agentOs = agentOs; }
+
+    public String getAgentArch() { return agentArch; }
+    public void setAgentArch(String agentArch) { this.agentArch = agentArch; }
 }

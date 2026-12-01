@@ -9,8 +9,11 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -23,6 +26,10 @@ public class PipelineService {
     private static final Logger log = LoggerFactory.getLogger(PipelineService.class);
     private static final String PIPELINES_PATH = "pipelines";
     private static final Pattern SAFE_BRANCH_PATTERN = Pattern.compile("^[A-Za-z0-9._/-]+$");
+    private static final Pattern SAFE_DOCKER_IMAGE_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$");
+    private static final Pattern SAFE_DOCKER_REGISTRY_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$");
+    private static final Pattern SAFE_DOCKER_PLATFORM_PATTERN = Pattern.compile("^[a-z0-9]+/[a-z0-9_.-]+(/[a-z0-9_.-]+)?$");
+    private static final Pattern SAFE_AGENT_LABEL_PATTERN = Pattern.compile("^[A-Za-z0-9._:/-]{1,64}$");
 
     private final SqliteStorageService storageService;
 
@@ -56,6 +63,9 @@ public class PipelineService {
             throw new PipelineException("Pipeline name is required");
         }
         validateRepoInputs(input.getRepoUrl(), input.getBranch(), input.getConduitFilePath());
+        validateDockerInputs(input.getDockerImage(), input.getDockerRegistry(), input.getDockerPlatform());
+        validateStageDockerConfigs(input.getStages());
+        List<String> normalizedLabels = normalizeAgentLabels(input.getAgentLabels());
 
         final Pipeline[] created = new Pipeline[1];
         final PipelineException[] error = new PipelineException[1];
@@ -86,6 +96,16 @@ public class PipelineService {
             pipeline.setScript(input.getScript());
             pipeline.setCronExpression(input.getCronExpression());
             pipeline.setCredentialIds(input.getCredentialIds() != null ? input.getCredentialIds() : new ArrayList<>());
+            // Persist normalized Git credential, multi-arch Docker runtime config, and optional remote agent routing fields.
+            // Prevents empty form inputs from leaving blank identifiers on newly created pipelines.
+            pipeline.setGitCredentialId(normalizeOptional(input.getGitCredentialId()));
+            pipeline.setDockerImage(normalizeOptional(input.getDockerImage()));
+            pipeline.setDockerRegistry(normalizeOptional(input.getDockerRegistry()));
+            pipeline.setDockerCredentialId(normalizeOptional(input.getDockerCredentialId()));
+            pipeline.setDockerPlatform(normalizeOptional(input.getDockerPlatform()));
+            pipeline.setExecutionMode(input.getExecutionMode() != null ? input.getExecutionMode() : Pipeline.ExecutionMode.LOCAL);
+            pipeline.setAgentId(normalizeOptional(input.getAgentId()));
+            pipeline.setAgentLabels(normalizedLabels);
 
             if (input.getBuildSteps() != null) {
                 for (int i = 0; i < input.getBuildSteps().size(); i++) {
@@ -105,6 +125,8 @@ public class PipelineService {
                         stage.setId(UUID.randomUUID().toString());
                     }
                     stage.setOrder(i);
+                    stage.setDockerImage(normalizeOptional(stage.getDockerImage()));
+                    stage.setDockerPlatform(normalizeOptional(stage.getDockerPlatform()));
                 }
                 pipeline.setStages(input.getStages());
             }
@@ -126,6 +148,9 @@ public class PipelineService {
      */
     public Pipeline update(String id, Pipeline input) {
         validateRepoInputs(input.getRepoUrl(), input.getBranch(), input.getConduitFilePath());
+        validateDockerInputs(input.getDockerImage(), input.getDockerRegistry(), input.getDockerPlatform());
+        validateStageDockerConfigs(input.getStages());
+        List<String> normalizedLabels = input.getAgentLabels() != null ? normalizeAgentLabels(input.getAgentLabels()) : null;
 
         final Pipeline[] updated = new Pipeline[1];
         final PipelineException[] error = new PipelineException[1];
@@ -163,6 +188,16 @@ public class PipelineService {
             if (input.getCronExpression() != null) pipeline.setCronExpression(input.getCronExpression());
             if (input.getStatus() != null) pipeline.setStatus(input.getStatus());
             if (input.getCredentialIds() != null) pipeline.setCredentialIds(input.getCredentialIds());
+            // Update Git/Docker and remote agent fields when supplied while allowing explicit empty values to clear them.
+            // Keeps partial updates such as status toggles from erasing existing Git, Docker, or agent routing settings.
+            if (input.getGitCredentialId() != null) pipeline.setGitCredentialId(normalizeOptional(input.getGitCredentialId()));
+            if (input.getDockerImage() != null) pipeline.setDockerImage(normalizeOptional(input.getDockerImage()));
+            if (input.getDockerRegistry() != null) pipeline.setDockerRegistry(normalizeOptional(input.getDockerRegistry()));
+            if (input.getDockerCredentialId() != null) pipeline.setDockerCredentialId(normalizeOptional(input.getDockerCredentialId()));
+            if (input.getDockerPlatform() != null) pipeline.setDockerPlatform(normalizeOptional(input.getDockerPlatform()));
+            if (input.getExecutionMode() != null) pipeline.setExecutionMode(input.getExecutionMode());
+            if (input.getAgentId() != null) pipeline.setAgentId(normalizeOptional(input.getAgentId()));
+            if (normalizedLabels != null) pipeline.setAgentLabels(normalizedLabels);
 
             if (input.getBuildSteps() != null) {
                 for (int i = 0; i < input.getBuildSteps().size(); i++) {
@@ -182,6 +217,8 @@ public class PipelineService {
                         stage.setId(UUID.randomUUID().toString());
                     }
                     stage.setOrder(i);
+                    stage.setDockerImage(normalizeOptional(stage.getDockerImage()));
+                    stage.setDockerPlatform(normalizeOptional(stage.getDockerPlatform()));
                 }
                 pipeline.setStages(input.getStages());
             }
@@ -273,6 +310,90 @@ public class PipelineService {
                 throw new PipelineException("ConduitFile path must stay inside the workspace");
             }
         }
+    }
+
+    /**
+     * Validate optional Docker container image reference and registry host against flag injection and whitespace.
+     */
+    public static void validateDockerInputs(String dockerImage, String dockerRegistry) {
+        validateDockerInputs(dockerImage, dockerRegistry, null);
+    }
+
+    /**
+     * Validate optional Docker container image, registry host, and target platform against CLI flag injection.
+     */
+    public static void validateDockerInputs(String dockerImage, String dockerRegistry, String dockerPlatform) {
+        // Reject leading dashes, whitespace, control characters, and traversal sequences in Docker image, registry, and platform values.
+        // Protects ProcessBuilder docker run and docker login calls from CLI flag injection.
+        if (dockerImage != null && !dockerImage.isBlank()) {
+            String trimmed = dockerImage.trim();
+            if (trimmed.startsWith("-") || trimmed.contains("..") || containsControlOrWhitespace(trimmed)
+                    || !SAFE_DOCKER_IMAGE_PATTERN.matcher(trimmed).matches()) {
+                throw new PipelineException("Invalid Docker image name");
+            }
+        }
+
+        if (dockerRegistry != null && !dockerRegistry.isBlank()) {
+            String trimmed = dockerRegistry.trim();
+            if (trimmed.startsWith("-") || trimmed.contains("..") || containsControlOrWhitespace(trimmed)
+                    || !SAFE_DOCKER_REGISTRY_PATTERN.matcher(trimmed).matches()) {
+                throw new PipelineException("Invalid Docker registry host");
+            }
+        }
+
+        if (dockerPlatform != null && !dockerPlatform.isBlank()) {
+            String trimmed = dockerPlatform.trim();
+            if (trimmed.startsWith("-") || trimmed.contains("..") || containsControlOrWhitespace(trimmed)
+                    || !SAFE_DOCKER_PLATFORM_PATTERN.matcher(trimmed).matches()) {
+                throw new PipelineException("Invalid Docker platform (e.g. linux/amd64, linux/arm64)");
+            }
+        }
+    }
+
+    /**
+     * Validate optional per-stage Docker image and platform overrides before saving or triggering.
+     */
+    public static void validateStageDockerConfigs(List<Stage> stages) {
+        // Check each stage's optional Docker overrides with the same validation rules used for pipeline-level Docker config.
+        // Prevents unsafe stage-level image or --platform strings from reaching ProcessBuilder or remote agents.
+        if (stages == null) {
+            return;
+        }
+        for (Stage stage : stages) {
+            if (stage != null) {
+                validateDockerInputs(stage.getDockerImage(), null, stage.getDockerPlatform());
+            }
+        }
+    }
+
+    /**
+     * Normalize, validate, and deduplicate agent routing labels.
+     */
+    public static List<String> normalizeAgentLabels(List<String> labels) {
+        // Lowercase, deduplicate, and validate each label token so pipeline routing and agent capabilities match cleanly.
+        // Rejects whitespace or punctuation outside safe identifier characters.
+        if (labels == null) {
+            return new ArrayList<>();
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String raw : labels) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String trimmed = raw.trim().toLowerCase(Locale.ROOT);
+            if (!SAFE_AGENT_LABEL_PATTERN.matcher(trimmed).matches()) {
+                throw new PipelineException("Invalid agent label: " + trimmed);
+            }
+            normalized.add(trimmed);
+        }
+        return new ArrayList<>(normalized);
+    }
+
+    private static String normalizeOptional(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
     }
 
     private static boolean containsControlOrWhitespace(String s) {

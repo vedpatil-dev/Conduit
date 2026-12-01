@@ -46,6 +46,9 @@ public class SecurityConfig {
                 .requestMatchers("/api/health").permitAll()
                 .requestMatchers("/api/auth/**").permitAll()
                 .requestMatchers("/api/webhooks/**").permitAll()
+                // Allow outbound agent runtime polling past user JWT checks; AgentRuntimeController enforces X-Conduit-Agent-Token SHA-256 verification.
+                // Keeps user management routes (/api/agents) strictly JWT-protected while letting build agents authenticate with static agent tokens.
+                .requestMatchers("/api/agent-runtime/**").permitAll()
                 .anyRequest().authenticated()
             )
             // Return HTTP 401 instead of Spring's default 403 when an anonymous request hits a protected endpoint.

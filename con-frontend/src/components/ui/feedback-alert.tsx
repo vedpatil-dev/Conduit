@@ -1,33 +1,36 @@
 "use client";
 
 import React from "react";
-import { Check, AlertTriangle, X, Info } from "lucide-react";
+import { CheckCircle2, AlertTriangle, X, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface FeedbackAlertProps {
   message: string | null;
   type: "success" | "error" | "warning" | "info";
   onClose?: () => void;
+  className?: string;
 }
 
-export function FeedbackAlert({ message, type, onClose }: FeedbackAlertProps) {
+// Bind alert colors to semantic status variables so banners stay legible in both light and dark themes.
+// Avoids mixing hardcoded Tailwind color scales with accent theme overrides.
+export function FeedbackAlert({ message, type, onClose, className }: FeedbackAlertProps) {
   if (!message) return null;
 
   const styles = {
     success: {
-      container: "text-green-600 dark:text-green-400 bg-green-500/10 border-green-500/20",
-      icon: Check,
+      container: "text-status-success bg-status-success/10 border-status-success/25",
+      icon: CheckCircle2,
     },
     error: {
-      container: "text-destructive bg-destructive/10 border-destructive/20 animate-in fade-in slide-in-from-top-2",
+      container: "text-status-error bg-status-error/10 border-status-error/25",
       icon: AlertTriangle,
     },
     warning: {
-      container: "text-amber-600 dark:text-amber-500 bg-amber-500/10 border-amber-500/20",
+      container: "text-status-warning bg-status-warning/10 border-status-warning/25",
       icon: AlertTriangle,
     },
     info: {
-      container: "text-blue-600 dark:text-blue-400 bg-blue-500/10 border-blue-500/20",
+      container: "text-status-running bg-status-running/10 border-status-running/25",
       icon: Info,
     },
   }[type];
@@ -36,18 +39,21 @@ export function FeedbackAlert({ message, type, onClose }: FeedbackAlertProps) {
 
   return (
     <div
+      role={type === "error" ? "alert" : "status"}
       className={cn(
-        "flex items-center gap-2 text-sm font-medium px-4 py-2.5 rounded-lg border w-full mb-4",
-        styles.container
+        "flex items-center gap-2.5 text-[13px] font-medium px-3.5 py-2.5 rounded-lg border w-full",
+        styles.container,
+        className
       )}
     >
       <Icon className="h-4 w-4 shrink-0" />
-      <span className="flex-1 text-left">{message}</span>
+      <span className="flex-1 text-left text-foreground">{message}</span>
       {onClose && (
         <button
           onClick={onClose}
           type="button"
-          className="ml-auto p-1 rounded-md hover:bg-black/10 dark:hover:bg-white/10 transition-colors shrink-0"
+          aria-label="Dismiss message"
+          className="ml-auto p-1 rounded-md text-foreground-secondary hover:text-foreground hover:bg-surface-hover transition-colors shrink-0 cursor-pointer"
         >
           <X className="h-3.5 w-3.5" />
         </button>

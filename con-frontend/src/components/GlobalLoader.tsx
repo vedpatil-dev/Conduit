@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useSyncExternalStore } from "react";
+import { Loader2 } from "lucide-react";
+import { ConduitLogo } from "@/components/ConduitLogo";
 
 const emptySubscribe = () => () => {};
 
+// Display a minimal themed loading overlay only during initial SSR-to-client hydration.
+// Uses useSyncExternalStore to avoid cascading renders while replacing the legacy brown loader-ball CSS.
 const GlobalLoader = () => {
-  // Use useSyncExternalStore instead of setState inside useEffect to detect client hydration without triggering cascading renders.
-  // Eliminates react-hooks/set-state-in-effect lint failures while preserving the SSR-to-client overlay behavior.
   const isServer = useSyncExternalStore(
     emptySubscribe,
     () => false,
@@ -16,12 +18,13 @@ const GlobalLoader = () => {
   if (!isServer) return null;
 
   return (
-    <div className="fixed inset-0 z-9999 flex items-center justify-center bg-transparent backdrop-blur-md transition-all duration-300">
-      <div className="flex flex-col items-center gap-6">
-        <span className="loader-ball scale-125"></span>
-        <p className="text-sm font-bold tracking-widest uppercase animate-pulse text-(--loader-text) drop-shadow-sm">
-          Please wait...
-        </p>
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-background/90 backdrop-blur-sm">
+      <div className="flex flex-col items-center gap-4">
+        <ConduitLogo showWordmark size="lg" />
+        <div className="flex items-center gap-2 text-xs font-mono text-foreground-muted">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+          <span>Initializing workspace...</span>
+        </div>
       </div>
     </div>
   );

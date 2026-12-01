@@ -1,38 +1,29 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { useAuthStore } from "@/store/index";
+import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Shield, Trash2, UserPlus, Users } from "lucide-react";
 import {
-  listUsers,
-  createUser,
-  updateUserRole,
   deleteUser,
-  type UserProfile,
+  listUsers,
   ROLES,
-  ROLE_DESCRIPTIONS,
-  ROLE_COLORS,
+  updateUserRole,
+  type UserProfile,
 } from "@/lib/users";
-import {
-  UserPlus,
-  Shield,
-  Trash2,
-  Users,
-  ChevronDown,
-  X,
-  Check,
-  AlertTriangle,
-} from "lucide-react";
+import { formatShortDate } from "@/lib/format";
+import { canManageTeam, canViewTeam, type UserRole } from "@/lib/permissions";
+import { useAuthStore } from "@/store/index";
+import { useToastStore } from "@/store/useToast";
+import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { PasswordInput } from "@/components/ui/password-input";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-  DialogDescription,
-} from "@/components/ui/dialog";
+import { SearchInput } from "@/components/ui/search-input";
+import { FeedbackAlert } from "@/components/ui/feedback-alert";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { RoleBadge } from "@/components/shared/StatusBadge";
+import { CreateUserDialog } from "@/components/team/CreateUserDialog";
+import { RolePermissionsCard } from "@/components/team/RolePermissionsCard";
 import {
   Select,
   SelectContent,
@@ -40,382 +31,275 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { PageHeader } from "@/components/ui/page-header";
-import { FeedbackAlert } from "@/components/ui/feedback-alert";
-import { EmptyState } from "@/components/ui/empty-state";
-import { PasswordRequirements } from "@/components/ui/password-requirements";
 import {
   Table,
-  TableHeader,
   TableBody,
-  TableHead,
-  TableRow,
   TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import {
-  Accordion,
-  AccordionItem,
-  AccordionTrigger,
-  AccordionContent,
-} from "@/components/ui/accordion";
 
+// Render the Team directory with React Query caching, search, role filtering, and ADMIN-only member mutations.
+// Respects backend authorization by skipping GET /api/users when the signed-in role lacks view permission.
 export default function TeamPage() {
+  const queryClient = useQueryClient();
   const currentUser = useAuthStore((s) => s.user);
-  const isAdmin = currentUser?.role === "ADMIN";
-  const isManager = currentUser?.role === "MANAGER";
-  const canViewTeam = isAdmin || isManager;
+  const toast = useToastStore((s) => s.toast);
 
-  const [users, setUsers] = useState<UserProfile[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const canView = canViewTeam(currentUser?.role);
+  const isAdmin = canManageTeam(currentUser?.role);
+
+  const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState<"ALL" | UserRole>("ALL");
   const [createOpen, setCreateOpen] = useState(false);
-  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
-  const [roleEditing, setRoleEditing] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<UserProfile | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const fetchUsers = useCallback(async () => {
+  const {
+    data: users = [],
+    isLoading,
+    error: queryError,
+  } = useQuery({
+    queryKey: ["users"],
+    queryFn: listUsers,
+    enabled: canView,
+  });
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return users.filter((u) => {
+      if (roleFilter !== "ALL" && u.role !== roleFilter) return false;
+      if (!q) return true;
+      return (
+        u.username.toLowerCase().includes(q) ||
+        (u.email || "").toLowerCase().includes(q)
+      );
+    });
+  }, [users, search, roleFilter]);
+
+  const handleRoleChange = async (member: UserProfile, newRole: string) => {
+    setError(null);
     try {
-      setIsLoading(true);
-      const data = await listUsers();
-      setUsers(data);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load users");
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (canViewTeam) fetchUsers();
-    else setIsLoading(false);
-  }, [canViewTeam, fetchUsers]);
-
-  const showSuccess = (msg: string) => {
-    setSuccessMsg(msg);
-    setTimeout(() => setSuccessMsg(null), 3000);
-  };
-
-  const handleRoleChange = async (userId: string, newRole: string) => {
-    try {
-      await updateUserRole(userId, newRole);
-      setRoleEditing(null);
-      showSuccess("Role updated successfully");
-      fetchUsers();
+      await updateUserRole(member.id, newRole);
+      toast({
+        title: "Role updated",
+        description: `${member.username} → ${newRole}`,
+        variant: "success",
+      });
+      queryClient.invalidateQueries({ queryKey: ["users"] });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update role");
     }
   };
 
-  const handleDelete = async (userId: string) => {
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
+    setError(null);
     try {
-      await deleteUser(userId);
-      setDeleteConfirm(null);
-      showSuccess("User deleted successfully");
-      fetchUsers();
+      await deleteUser(deleteTarget.id);
+      toast({
+        title: "Member removed",
+        description: deleteTarget.username,
+        variant: "success",
+      });
+      setDeleteTarget(null);
+      queryClient.invalidateQueries({ queryKey: ["users"] });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete user");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
-  if (!canViewTeam) {
+  if (!canView) {
     return (
       <EmptyState
         icon={Shield}
         title="Access Restricted"
-        description="Only admins and managers can view team members."
+        description="Only Admins and Managers can view workspace team members."
       />
     );
   }
+
+  const displayError =
+    error ||
+    (queryError instanceof Error ? queryError.message : null);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Team"
-        description={`${users.length} member${users.length !== 1 ? "s" : ""} in your organization`}
+        description={`${users.length} account${users.length === 1 ? "" : "s"} in your workspace`}
         icon={Users}
       >
         {isAdmin && (
-          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-            <DialogTrigger asChild>
-              <Button className="gap-2">
-                <UserPlus className="h-4 w-4" />
-                Add Member
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-md">
-              <DialogHeader>
-                <DialogTitle>Create New Account</DialogTitle>
-                <DialogDescription>
-                  Add a new team member to your organization.
-                </DialogDescription>
-              </DialogHeader>
-              <CreateUserForm
-                onCreated={() => {
-                  setCreateOpen(false);
-                  showSuccess("User created successfully");
-                  fetchUsers();
-                }}
-              />
-            </DialogContent>
-          </Dialog>
+          <Button size="sm" className="gap-1.5" onClick={() => setCreateOpen(true)}>
+            <UserPlus className="h-3.5 w-3.5" />
+            Add Member
+          </Button>
         )}
       </PageHeader>
 
-      <FeedbackAlert message={successMsg} type="success" />
-      <FeedbackAlert message={error} type="error" onClose={() => setError(null)} />
+      <FeedbackAlert message={displayError} type="error" onClose={() => setError(null)} />
 
-      {/* Users table */}
-      {isLoading ? (
-        <div className="flex items-center justify-center h-40 text-muted-foreground">Loading...</div>
-      ) : (
-        <div className="border rounded-xl overflow-hidden bg-card">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/30">
-                <TableHead className="px-4 py-3">User</TableHead>
-                <TableHead className="px-4 py-3">Email</TableHead>
-                <TableHead className="px-4 py-3">Role</TableHead>
-                {isAdmin && (
-                  <TableHead className="px-4 py-3 text-right">Actions</TableHead>
-                )}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {users.map((user) => (
-                <TableRow key={user.id}>
-                  {/* User info */}
-                  <TableCell className="px-4 py-3">
-                    <div className="flex items-center gap-3">
-                      <div className="h-9 w-9 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold shrink-0">
-                        {user.username.slice(0, 2).toUpperCase()}
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium text-foreground">
-                          {user.username}
-                          {user.id === currentUser?.id && (
-                            <span className="ml-2 text-[10px] text-muted-foreground font-normal">(you)</span>
-                          )}
-                        </p>
-                      </div>
-                    </div>
-                  </TableCell>
-
-                  {/* Email */}
-                  <TableCell className="px-4 py-3">
-                    <span className="text-sm text-muted-foreground">{user.email || "—"}</span>
-                  </TableCell>
-
-                  {/* Role */}
-                  <TableCell className="px-4 py-3">
-                    {isAdmin && roleEditing === user.id ? (
-                      // Close inline role editing when the Select menu is dismissed so the cell does not stay stuck open.
-                      // Keeps the table row interactive when an admin clicks away without changing the role.
-                      <Select
-                          defaultValue={user.role}
-                          defaultOpen
-                          onOpenChange={(open) => {
-                            if (!open) setRoleEditing(null);
-                          }}
-                          onValueChange={(val) => handleRoleChange(user.id, val)}
-                        >
-                        <SelectTrigger className="w-40 h-8 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {ROLES.map((role) => (
-                            <SelectItem key={role} value={role} className="text-xs">
-                              <span className="font-medium">{role}</span>
-                              <span className="text-muted-foreground ml-1">— {ROLE_DESCRIPTIONS[role]?.split("—")[0]}</span>
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    ) : (
-                      <Badge
-                        variant="outline"
-                        onClick={() => isAdmin && setRoleEditing(user.id)}
-                        className={`uppercase tracking-wider px-2.5 py-1 ${ROLE_COLORS[user.role] || ""} ${isAdmin ? "cursor-pointer hover:opacity-80" : "cursor-default"}`}
-                      >
-                        {user.role}
-                        {isAdmin && <ChevronDown className="h-3 w-3 opacity-50 ml-1" />}
-                      </Badge>
-                    )}
-                  </TableCell>
-
-                  {/* Actions */}
-                  {isAdmin && (
-                    <TableCell className="px-4 py-3 text-right">
-                      {user.id !== currentUser?.id && (
-                        <>
-                          {deleteConfirm === user.id ? (
-                            <div className="inline-flex items-center gap-2">
-                              <span className="text-xs text-destructive">Delete?</span>
-                              <Button
-                                size="sm"
-                                variant="destructive"
-                                className="h-7 text-xs px-2"
-                                onClick={() => handleDelete(user.id)}
-                              >
-                                Yes
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 text-xs px-2"
-                                onClick={() => setDeleteConfirm(null)}
-                              >
-                                No
-                              </Button>
-                            </div>
-                          ) : (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => setDeleteConfirm(user.id)}
-                              className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                              title="Delete user"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          )}
-                        </>
-                      )}
-                    </TableCell>
-                  )}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-
-          {users.length === 0 && (
-            <div className="text-center py-12 text-muted-foreground text-sm">No team members found.</div>
-          )}
-        </div>
-      )}
-
-      {/* Role descriptions */}
-      <div className="border rounded-xl p-5 bg-card space-y-3">
-        <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
-          <Shield className="h-4 w-4" /> Role Permissions
-        </h3>
-        <Accordion type="single" collapsible className="w-full">
-          {ROLES.filter(r => r !== "SERVICE_ACCOUNT").map((role) => (
-            <AccordionItem key={role} value={role} className="border-b-0">
-              <AccordionTrigger className={`px-4 py-2.5 rounded-lg border ${ROLE_COLORS[role]} mb-2 hover:no-underline`}>
-                <span className="text-xs font-bold uppercase tracking-wider">{role}</span>
-              </AccordionTrigger>
-              <AccordionContent className="px-4 pb-4 pt-1 text-xs text-muted-foreground">
-                {ROLE_DESCRIPTIONS[role]}
-              </AccordionContent>
-            </AccordionItem>
-          ))}
-        </Accordion>
-      </div>
-    </div>
-  );
-}
-
-// --- Create User Form ---
-
-function CreateUserForm({ onCreated }: { onCreated: () => void }) {
-  const [username, setUsername] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [role, setRole] = useState("DEVELOPER");
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [isPasswordValid, setIsPasswordValid] = useState(false);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!username || !password) {
-      setError("Username and password are required");
-      return;
-    }
-
-    if (!isPasswordValid) {
-      setError("Password does not meet requirements");
-      return;
-    }
-
-    setIsLoading(true);
-    setError(null);
-    try {
-      await createUser({ username, email, password, role });
-      onCreated();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create user");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  return (
-    <form onSubmit={handleSubmit} className="grid gap-4 pt-2">
-      {error && (
-        <div className="text-xs text-destructive font-medium px-3 py-2 rounded-lg bg-destructive/10 border border-destructive/20">
-          {error}
-        </div>
-      )}
-
-      <div className="grid gap-2">
-        <label className="text-sm font-medium text-foreground">Username *</label>
-        <Input
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          placeholder="e.g. john.doe"
-          className="h-10"
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <SearchInput
+          value={search}
+          onChange={setSearch}
+          placeholder="Search members by username or email..."
+          containerClassName="w-full sm:max-w-sm"
         />
-      </div>
 
-      <div className="grid gap-2">
-        <label className="text-sm font-medium text-foreground">Email</label>
-        <Input
-          type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder="john@company.com"
-          className="h-10"
-        />
-      </div>
-
-      <div className="grid gap-2">
-        <label className="text-sm font-medium text-foreground">Password *</label>
-        <PasswordInput
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="Enter password"
-          className="h-10"
-        />
-        
-        <PasswordRequirements value={password} onValidChange={setIsPasswordValid} />
-      </div>
-
-      <div className="grid gap-2">
-        <label className="text-sm font-medium text-foreground">Role *</label>
-        <Select value={role} onValueChange={setRole}>
-          <SelectTrigger className="h-10">
-            <SelectValue />
+        <Select
+          value={roleFilter}
+          onValueChange={(v) => setRoleFilter(v as typeof roleFilter)}
+        >
+          <SelectTrigger className="h-9 w-44 text-xs">
+            <SelectValue placeholder="All Roles" />
           </SelectTrigger>
           <SelectContent>
-            {ROLES.filter(r => r !== "SERVICE_ACCOUNT").map((r) => (
+            <SelectItem value="ALL">All Roles</SelectItem>
+            {ROLES.map((r) => (
               <SelectItem key={r} value={r}>
-                <div>
-                  <span className="font-medium">{r}</span>
-                  <span className="text-muted-foreground text-xs ml-2">{ROLE_DESCRIPTIONS[r]?.split("—")[0]}</span>
-                </div>
+                {r}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
       </div>
 
-      <Button type="submit" disabled={isLoading || (password.length > 0 && !isPasswordValid)} className="mt-2 gap-2">
-        <UserPlus className="h-4 w-4" />
-        {isLoading ? "Creating..." : "Create Account"}
-      </Button>
-    </form>
+      {isLoading ? (
+        <div className="space-y-2">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-14 w-full rounded-lg" />
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="No matching team members"
+          description="Try adjusting your search or role filter."
+        />
+      ) : (
+        <div className="rounded-lg border border-border bg-surface overflow-hidden">
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-surface-elevated/60 hover:bg-surface-elevated/60">
+                <TableHead className="px-4 text-xs text-foreground-secondary">User</TableHead>
+                <TableHead className="px-4 text-xs text-foreground-secondary hidden sm:table-cell">Email</TableHead>
+                <TableHead className="px-4 text-xs text-foreground-secondary">Role</TableHead>
+                <TableHead className="px-4 text-xs text-foreground-secondary hidden md:table-cell">Created</TableHead>
+                {isAdmin && (
+                  <TableHead className="px-4 text-xs text-foreground-secondary text-right">Actions</TableHead>
+                )}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filtered.map((member) => {
+                const isSelf = member.id === currentUser?.id;
+                return (
+                  <TableRow key={member.id}>
+                    <TableCell className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <div className="size-8 rounded-lg bg-accent-soft border border-accent-border text-primary flex items-center justify-center text-xs font-semibold shrink-0">
+                          {member.username.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-foreground truncate">
+                            {member.username}
+                            {isSelf && (
+                              <span className="ml-2 text-[10px] font-mono uppercase tracking-wider text-foreground-muted">
+                                (you)
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-xs text-foreground-muted sm:hidden truncate">
+                            {member.email || "—"}
+                          </p>
+                        </div>
+                      </div>
+                    </TableCell>
+
+                    <TableCell className="px-4 py-3 hidden sm:table-cell">
+                      <span className="text-xs text-foreground-secondary">
+                        {member.email || "—"}
+                      </span>
+                    </TableCell>
+
+                    <TableCell className="px-4 py-3">
+                      {isAdmin && !isSelf ? (
+                        <Select
+                          value={member.role}
+                          onValueChange={(val) => handleRoleChange(member, val)}
+                        >
+                          <SelectTrigger className="h-8 w-40 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {ROLES.map((role) => (
+                              <SelectItem key={role} value={role} className="text-xs">
+                                {role}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <RoleBadge role={member.role} />
+                      )}
+                    </TableCell>
+
+                    <TableCell className="px-4 py-3 text-xs font-mono text-foreground-muted hidden md:table-cell">
+                      {formatShortDate(member.createdAt)}
+                    </TableCell>
+
+                    {isAdmin && (
+                      <TableCell className="px-4 py-3 text-right">
+                        {!isSelf && (
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Delete ${member.username}`}
+                            onClick={() => setDeleteTarget(member)}
+                            className="text-foreground-muted hover:text-status-error hover:bg-status-error/10"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </TableCell>
+                    )}
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+
+      <RolePermissionsCard />
+
+      <CreateUserDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        onCreated={() => {
+          toast({ title: "Team member created", variant: "success" });
+          queryClient.invalidateQueries({ queryKey: ["users"] });
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title="Delete user account"
+        description={`Remove "${deleteTarget?.username}" from the workspace? Their active refresh sessions will no longer work.`}
+        confirmLabel="Delete Account"
+        isLoading={isDeleting}
+        onConfirm={handleConfirmDelete}
+      />
+    </div>
   );
 }

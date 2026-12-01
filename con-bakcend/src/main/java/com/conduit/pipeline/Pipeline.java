@@ -1,5 +1,7 @@
 package com.conduit.pipeline;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,6 +17,7 @@ import java.util.UUID;
  *   <li>{@code FREESTYLE} — individual shell commands / build steps</li>
  * </ul>
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class Pipeline {
 
     private String id;
@@ -50,6 +53,24 @@ public class Pipeline {
     // --- Credentials ---
     /** IDs of credentials this pipeline can access at runtime. */
     private List<String> credentialIds = new ArrayList<>();
+
+    public enum ExecutionMode {
+        LOCAL,
+        AGENT
+    }
+
+    // Store dedicated Git checkout and Docker container/registry references on Pipeline without overloading credentialIds.
+    // Lets automatic checkout and Docker runtime auth remain optional and backwards-compatible with existing stored pipelines.
+    private String gitCredentialId;
+    private String dockerImage;
+    private String dockerRegistry;
+    private String dockerCredentialId;
+    // Allow pinning Docker builds to an explicit target architecture (e.g. linux/arm64) and dispatching runs to remote agents.
+    // Existing pipelines without these fields default to LOCAL execution and the host daemon architecture.
+    private String dockerPlatform;
+    private ExecutionMode executionMode = ExecutionMode.LOCAL;
+    private String agentId;
+    private List<String> agentLabels = new ArrayList<>();
 
     // --- Audit ---
     private String createdBy;
@@ -118,6 +139,30 @@ public class Pipeline {
 
     public List<String> getCredentialIds() { return credentialIds; }
     public void setCredentialIds(List<String> credentialIds) { this.credentialIds = credentialIds; }
+
+    public String getGitCredentialId() { return gitCredentialId; }
+    public void setGitCredentialId(String gitCredentialId) { this.gitCredentialId = gitCredentialId; }
+
+    public String getDockerImage() { return dockerImage; }
+    public void setDockerImage(String dockerImage) { this.dockerImage = dockerImage; }
+
+    public String getDockerRegistry() { return dockerRegistry; }
+    public void setDockerRegistry(String dockerRegistry) { this.dockerRegistry = dockerRegistry; }
+
+    public String getDockerCredentialId() { return dockerCredentialId; }
+    public void setDockerCredentialId(String dockerCredentialId) { this.dockerCredentialId = dockerCredentialId; }
+
+    public String getDockerPlatform() { return dockerPlatform; }
+    public void setDockerPlatform(String dockerPlatform) { this.dockerPlatform = dockerPlatform; }
+
+    public ExecutionMode getExecutionMode() { return executionMode != null ? executionMode : ExecutionMode.LOCAL; }
+    public void setExecutionMode(ExecutionMode executionMode) { this.executionMode = executionMode; }
+
+    public String getAgentId() { return agentId; }
+    public void setAgentId(String agentId) { this.agentId = agentId; }
+
+    public List<String> getAgentLabels() { return agentLabels; }
+    public void setAgentLabels(List<String> agentLabels) { this.agentLabels = agentLabels != null ? agentLabels : new ArrayList<>(); }
 
     public String getCreatedBy() { return createdBy; }
     public void setCreatedBy(String createdBy) { this.createdBy = createdBy; }

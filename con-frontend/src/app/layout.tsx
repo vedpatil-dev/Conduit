@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
-import { Roboto, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { ThemeProvider } from "@/components/theme-provider";
+import GlobalLoader from "@/components/GlobalLoader";
+import { ClientLayout } from "@/components/ClientLayout";
+import { ReactQueryProvider } from "@/components/providers/ReactQueryProvider";
 
-const roboto = Roboto({
-  variable: "--font-roboto",
+const geistSans = Geist({
+  variable: "--font-geist-sans",
   subsets: ["latin"],
-  weight: ["100", "300", "400", "500", "700", "900"],
 });
 
 const geistMono = Geist_Mono({
@@ -15,31 +18,16 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://conduit.vedpatil.in"),
-  title: "Conduit- CI/CD pipelines visualized",
-  description: "CI/CD pipelines visualized",
+  title: "Conduit — Self-Hosted CI/CD Platform",
+  description: "Self-hosted CI/CD pipelines, visual workflow builder, and real-time execution observability.",
   icons: {
     icon: "/icon.svg",
   },
-  openGraph: {
-    title: "Conduit- CI/CD pipelines visualized",
-    type: "website",
-    url: "https://conduit.vedpatil.in",
-    description: "CI/CD pipelines visualized",
-    images: [
-      {
-        url: "/globe.svg",
-        width: 1280,
-        height: 720,
-        alt: "Conduit- CI/CD pipelines visualized",
-      },
-    ],
-  },
 };
 
-import { ThemeProvider } from "@/components/theme-provider";
-import GlobalLoader from "@/components/GlobalLoader";
-import { ClientLayout } from "@/components/ClientLayout";
-import { ReactQueryProvider } from "@/components/providers/ReactQueryProvider";
+// Apply persisted accent attribute before React hydrates so initial paint matches the user's accent theme.
+// Prevents a flash of the default Indigo accent when reloading under Blue, Emerald, Violet, Orange, or Rose.
+const ACCENT_INIT_SCRIPT = `(function(){try{var a=localStorage.getItem("conduit_accent");if(a&&["indigo","blue","emerald","violet","orange","rose"].indexOf(a)!==-1){document.documentElement.setAttribute("data-accent",a);}}catch(e){}})();`;
 
 export default function RootLayout({
   children,
@@ -48,15 +36,16 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: ACCENT_INIT_SCRIPT }} />
+      </head>
       <body
-        className={`${roboto.className} ${roboto.variable} ${geistMono.variable} antialiased transition-colors duration-300`}
+        className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased`}
       >
         <ThemeProvider>
           <ReactQueryProvider>
             <GlobalLoader />
-            <ClientLayout>
-              {children}
-            </ClientLayout>
+            <ClientLayout>{children}</ClientLayout>
           </ReactQueryProvider>
         </ThemeProvider>
       </body>

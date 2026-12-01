@@ -1,0 +1,58 @@
+@import "@xyflow/react/dist/style.css";
+
+/* Theme React Flow controls, minimap, and handles with Conduit CSS variables for both light and dark modes. */
+/* Keeps canvas chrome visually cohesive with the application shell and selected accent theme. */
+.conduit-flow .react-flow__background {
+  background-color: var(--background);
+}
+
+.conduit-flow .react-flow__controls {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.conduit-flow .react-flow__controls-button {
+  background: var(--surface);
+  color: var(--foreground-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+  width: 28px;
+  height: 28px;
+}
+
+.conduit-flow .react-flow__controls-button:hover {
+  background: var(--surface-hover);
+  color: var(--foreground);
+}
+
+.conduit-flow .react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.conduit-flow .react-flow__minimap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.conduit-flow .react-flow__handle {
+  width: 10px;
+  height: 10px;
+  background: var(--surface);
+  border: 2px solid var(--foreground-muted);
+  transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease;
+}
+
+.conduit-flow .react-flow__handle:hover {
+  border-color: var(--primary);
+  background: var(--primary);
+  transform: scale(1.2);
+}
+
+.conduit-flow .react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--primary);
+  stroke-width: 2.25;
+}

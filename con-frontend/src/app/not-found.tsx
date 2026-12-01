@@ -1,45 +1,40 @@
 import Link from "next/link";
-import { MoveLeft, Search, AlertCircle } from "lucide-react";
+import { ArrowLeft, GitMerge, SearchX } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
+// Render a clean 404 screen aligned with Conduit design tokens and zero unused icon imports.
+// Guides operators directly back to Overview or Pipelines without oversized decorative headers.
 export default function NotFound() {
   return (
-    <div className="flex grow mt-16 items-center justify-center px-4 sm:px-6 lg:px-8 w-full relative select-none">
-      <div className="text-center space-y-8">
-        <div className="relative group">
-          <h1 className="text-6xl xl:text-9xl scale-150 font-extrabold tracking-tighter text-foreground/20 drop-shadow-sm transition-transform duration-700 ease-in-out group-hover:scale-125">
-            404
-          </h1>
+    <div className="flex min-h-[65vh] items-center justify-center px-4">
+      <div className="w-full max-w-md rounded-xl border border-border bg-surface p-6 text-center space-y-4">
+        <div className="mx-auto size-11 rounded-lg bg-surface-elevated border border-border text-foreground-muted flex items-center justify-center">
+          <SearchX className="h-5 w-5" />
         </div>
-
-        {/* Messaging & Actions Area */}
-        <div className="space-y-6">
-          <div className="space-y-3">
-            <h2 className="text-2xl xl:text-4xl font-bold tracking-tight text-foreground">
-              Page not found
-            </h2>
-            {/* Escape apostrophes as HTML entities to satisfy react/no-unescaped-entities lint rules. */}
-            {/* Keeps JSX compliant with Next.js strict ESLint checks without altering rendered text. */}
-            <p className="text-muted-foreground text-md xl:text-xl max-w-2xl mx-auto">
-              Sorry, we couldn&apos;t find the page you&apos;re looking for. It might have been moved, deleted, or possibly never existed.
-            </p>
-          </div>
-          
-          <div className="flex flex-col sm:flex-row gap-4 justify-center pt-6">
-            <Link 
-              href="/"
-              className="inline-flex items-center justify-center gap-2 h-8 xl:h-12 px-4 xl:px-8 rounded-full bg-primary text-primary-foreground font-medium hover:bg-primary/90 transition-all shadow-md hover:shadow-lg hover:-translate-y-0.5 active:scale-[0.98]"
-            >
-              <MoveLeft className="w-4 h-4" />
-              Back to Dashboard
+        <div className="space-y-1.5">
+          <p className="text-xs font-mono uppercase tracking-wider text-foreground-muted">
+            404 · Not Found
+          </p>
+          <h2 className="text-lg font-semibold text-foreground">
+            Page not found
+          </h2>
+          <p className="text-[13px] text-foreground-secondary leading-relaxed">
+            The requested route does not exist or may have moved.
+          </p>
+        </div>
+        <div className="flex items-center justify-center gap-2 pt-2">
+          <Button asChild className="gap-1.5">
+            <Link href="/dashboard">
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Overview
             </Link>
-            <Link
-              href="/pipelines"
-              className="inline-flex items-center justify-center gap-2 h-12 px-8 rounded-full border-2 border-primary/10 bg-background/50 text-foreground font-medium hover:bg-accent hover:text-accent-foreground hover:border-primary/30 transition-all shadow-sm hover:shadow hover:-translate-y-0.5 active:scale-[0.98]"
-            >
-              <Search className="w-4 h-4" />
-              Explore Pipelines
+          </Button>
+          <Button asChild variant="outline" className="gap-1.5">
+            <Link href="/pipelines">
+              <GitMerge className="h-3.5 w-3.5" />
+              Pipelines
             </Link>
-          </div>
+          </Button>
         </div>
       </div>
     </div>

@@ -8,6 +8,8 @@ export interface StageResult {
   stageId: string;
   stageName: string;
   command: string;
+  dockerImage?: string | null;
+  dockerPlatform?: string | null;
   status: RunStatus;
   startedAt: string | null;
   finishedAt: string | null;
@@ -26,6 +28,15 @@ export interface Run {
   finishedAt: string | null;
   durationMs: number;
   triggeredBy: string;
+  // Optional remote agent execution metadata returned for agent-dispatched runs.
+  // Lets run detail views display which host OS and CPU architecture executed the build.
+  executionMode?: "LOCAL" | "AGENT";
+  targetAgentId?: string | null;
+  targetAgentLabels?: string[];
+  agentId?: string | null;
+  agentName?: string | null;
+  agentOs?: string | null;
+  agentArch?: string | null;
 }
 
 // --- Display helpers ---

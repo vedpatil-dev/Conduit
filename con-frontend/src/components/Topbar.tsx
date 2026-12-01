@@ -1,105 +1,92 @@
 "use client";
 
-import { ThemeToggle } from "./theme-toggle";
-import { pageRoutes } from "@/common/constants/routes";
-import { usePathname, useRouter } from "next/navigation";
-import { Menu, LogOut, ChevronDown } from "lucide-react";
-import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet";
-import { SidebarContent } from "./Sidebar";
-import { useSidebar } from "@/store/useSidebar";
-import { useAuthStore } from "@/store/index";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import React, { useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { ChevronRight, Menu, Search } from "lucide-react";
+import { getBreadcrumbs } from "@/common/constants/routes";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { SidebarContent } from "@/components/Sidebar";
+import { ThemeSelector } from "@/components/shared/ThemeSelector";
+import { AccentPicker } from "@/components/shared/AccentPicker";
+import { UserProfileMenu } from "@/components/shared/UserProfileMenu";
 
-export function Topbar() {
+interface TopbarProps {
+  onOpenCommandPalette?: () => void;
+}
+
+// Render the 56px application header with dynamic breadcrumbs, Cmd+K search, theme/accent pickers, and the UserProfileMenu.
+// Preserves header geometry while delegating profile trigger and dropdown hierarchy to UserProfileMenu.
+export function Topbar({ onOpenCommandPalette }: TopbarProps) {
   const pathname = usePathname();
-  const router = useRouter();
-  const { toggle } = useSidebar();
-  const user = useAuthStore((s) => s.user);
-  const logout = useAuthStore((s) => s.logout);
-  
-  const pageName = Object.entries(pageRoutes).find(
-    ([, route]) => route === pathname || (route !== "/" && pathname.startsWith(route + "/"))
-  )?.[0] || "Dashboard";
+  const [mobileOpen, setMobileOpen] = useState(false);
 
-  const handleLogout = async () => {
-    await logout();
-    router.push("/login");
-  };
-
-  const initials = user?.username
-    ? user.username.slice(0, 2).toUpperCase()
-    : "??";
-
-  const roleBadgeColor: Record<string, string> = {
-    ADMIN: "bg-red-500/10 text-red-600 dark:text-red-400",
-    MANAGER: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-    DEVELOPER: "bg-green-500/10 text-green-600 dark:text-green-400",
-    VIEWER: "bg-gray-500/10 text-gray-600 dark:text-gray-400",
-    SERVICE_ACCOUNT: "bg-purple-500/10 text-purple-600 dark:text-purple-400",
-  };
+  const breadcrumbs = getBreadcrumbs(pathname);
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-background/95 px-4 md:px-6 backdrop-blur supports-backdrop-filter:bg-background/60">
-      <div className="flex items-center gap-2 md:gap-4">
-        <Sheet>
-          <SheetTrigger className="md:hidden py-2 flex flex-row items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground">
-            <Menu className="h-6 w-6" />
-            <span className="sr-only">Toggle Menu</span>
+    <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-surface/90 px-4 md:px-7 backdrop-blur-sm">
+      <div className="flex items-center gap-3 min-w-0">
+        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+          <SheetTrigger
+            aria-label="Open navigation menu"
+            className="md:hidden inline-flex items-center justify-center size-8 rounded-md border border-border bg-surface text-foreground-secondary hover:bg-surface-hover hover:text-foreground cursor-pointer"
+          >
+            <Menu className="h-4 w-4" />
           </SheetTrigger>
-          <SheetContent side="left" className="w-[200px] p-0 flex flex-col border-r h-full">
+          <SheetContent side="left" className="w-60 p-0 flex flex-col border-r border-border bg-surface h-full">
             <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
-            <SidebarContent isExpanded={true} />
+            <SidebarContent isExpanded onNavigate={() => setMobileOpen(false)} />
           </SheetContent>
         </Sheet>
-        <button 
-          onClick={toggle}
-          className="hidden md:flex p-2 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground ml-[-8px]"
-        >
-          <Menu className="h-5 w-5" />
-          <span className="sr-only">Toggle Sidebar</span>
-        </button>
-        <h1 className="text-lg font-medium text-foreground capitalize truncate select-none">{pageName}</h1>
-      </div>
-      <div className="flex items-center gap-2 md:gap-4">
-        <ThemeToggle />
 
-        {/* User Profile Dropdown */}
-        {user && (
-          <DropdownMenu>
-            <DropdownMenuTrigger className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-accent transition-colors outline-none">
-              <div className="h-8 w-8 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold shrink-0">
-                {initials}
-              </div>
-              <div className="hidden sm:flex flex-col items-start">
-                <span className="text-sm font-medium text-foreground leading-tight">{user.username}</span>
-                <span className={`text-[10px] font-semibold uppercase tracking-wider leading-tight px-1 rounded ${roleBadgeColor[user.role] || ""}`}>
-                  {user.role}
-                </span>
-              </div>
-              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground hidden sm:block" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
-              <DropdownMenuLabel className="font-normal">
-                <div className="flex flex-col space-y-1">
-                  <p className="text-sm font-medium">{user.username}</p>
-                  <p className="text-xs text-muted-foreground">{user.email}</p>
-                </div>
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={handleLogout} className="text-destructive focus:text-destructive cursor-pointer">
-                <LogOut className="mr-2 h-4 w-4" />
-                Sign out
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13px] min-w-0">
+          {breadcrumbs.map((crumb, idx) => {
+            const isLast = idx === breadcrumbs.length - 1;
+            return (
+              <React.Fragment key={`${crumb.label}-${idx}`}>
+                {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-foreground-muted shrink-0" />}
+                {crumb.href && !isLast ? (
+                  <Link
+                    href={crumb.href}
+                    className="text-foreground-secondary hover:text-foreground transition-colors truncate"
+                  >
+                    {crumb.label}
+                  </Link>
+                ) : (
+                  <span
+                    className={
+                      isLast
+                        ? "font-medium text-foreground truncate"
+                        : "text-foreground-secondary truncate"
+                    }
+                  >
+                    {crumb.label}
+                  </span>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </nav>
+      </div>
+
+      <div className="flex items-center gap-2">
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            className="hidden sm:inline-flex items-center gap-2 h-8 px-2.5 rounded-lg border border-border bg-background text-xs text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors cursor-pointer"
+          >
+            <Search className="h-3.5 w-3.5" />
+            <span>Search...</span>
+            <kbd className="ml-2 inline-flex items-center rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] font-mono text-foreground-muted">
+              ⌘K
+            </kbd>
+          </button>
         )}
+
+        <ThemeSelector compact />
+        <AccentPicker compact />
+        <UserProfileMenu />
       </div>
     </header>
   );

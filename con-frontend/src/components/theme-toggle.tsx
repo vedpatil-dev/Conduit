@@ -1,23 +1,25 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
-import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 
+const emptySubscribe = () => () => {};
+
+// Provide a clean light/dark toggle button for auth screens using useSyncExternalStore to prevent hydration mismatch.
+// Replaces legacy setState-in-effect mounted tracking while keeping zero ESLint warnings.
 export function ThemeToggle() {
   const { theme, setTheme, resolvedTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
+  const isClient = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 
-  // Prevent hydration mismatch
-  useEffect(() => {
-    const timer = setTimeout(() => setMounted(true), 0);
-    return () => clearTimeout(timer);
-  }, []);
-
-  if (!mounted) {
+  if (!isClient) {
     return (
-      <Button variant="outline" size="icon" className="rounded-full shadow-sm bg-card border-border">
+      <Button variant="outline" size="icon-sm" aria-label="Toggle theme">
         <span className="sr-only">Toggle theme</span>
       </Button>
     );
@@ -28,16 +30,18 @@ export function ThemeToggle() {
   };
 
   return (
-    <Button 
-      variant="outline" 
-      size="icon" 
+    <Button
+      variant="outline"
+      size="icon-sm"
       onClick={toggleTheme}
-      className="rounded-full shadow-sm bg-card border-border hover:bg-muted text-foreground transition-all duration-300"
       title={`Current theme: ${theme}. Click to change.`}
+      aria-label="Toggle theme"
     >
-      {resolvedTheme === 'light' && <Sun className="h-5 w-5" />}
-      {resolvedTheme === 'dark' && <Moon className="h-5 w-5" />}
-      <span className="sr-only">Toggle theme</span>
+      {resolvedTheme === "light" ? (
+        <Sun className="h-4 w-4" />
+      ) : (
+        <Moon className="h-4 w-4" />
+      )}
     </Button>
   );
 }

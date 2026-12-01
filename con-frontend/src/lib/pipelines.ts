@@ -12,14 +12,30 @@ export interface BuildStep {
 export interface Stage {
   id?: string;
   name: string;
-  type: "BUILD" | "TEST" | "DEPLOY" | "CUSTOM";
+  type: "BUILD" | "TEST" | "DEPLOY" | "CUSTOM" | "CONDITION";
   command: string;
+  condition?: string | null;
+  dockerImage?: string | null;
+  dockerPlatform?: string | null;
   dependsOn?: string[];
   position?: { x: number; y: number };
   order?: number;
 }
 
 export type DefinitionType = "CONDUIT_FILE" | "SCRIPT" | "FREESTYLE";
+export type ExecutionMode = "LOCAL" | "AGENT";
+
+// Define common Linux multi-architecture Docker platform targets shared between forms and stage inspectors.
+// Keeps pipeline-level and stage-level platform presets aligned with DinD QEMU binfmt emulators.
+export const DOCKER_PLATFORM_PRESETS = [
+  { value: "linux/amd64", label: "linux/amd64 (x86_64)" },
+  { value: "linux/arm64", label: "linux/arm64 (aarch64)" },
+  { value: "linux/arm/v7", label: "linux/arm/v7 (32-bit ARM)" },
+  { value: "linux/riscv64", label: "linux/riscv64" },
+  { value: "linux/386", label: "linux/386 (x86)" },
+  { value: "linux/ppc64le", label: "linux/ppc64le" },
+  { value: "linux/s390x", label: "linux/s390x" },
+] as const;
 
 export interface Pipeline {
   id: string;
@@ -38,6 +54,16 @@ export interface Pipeline {
   // Ensures TypeScript callers handle live running pipeline states accurately.
   status: "ACTIVE" | "PAUSED" | "DRAFT" | "RUNNING";
   credentialIds: string[];
+  // Optional Git checkout credential, multi-arch Docker config, and remote agent routing fields.
+  // Preserves backwards compatibility when older pipelines omit these fields.
+  gitCredentialId?: string | null;
+  dockerImage?: string | null;
+  dockerRegistry?: string | null;
+  dockerCredentialId?: string | null;
+  dockerPlatform?: string | null;
+  executionMode?: ExecutionMode;
+  agentId?: string | null;
+  agentLabels?: string[];
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -56,6 +82,14 @@ export interface CreatePipelineRequest {
   trigger?: "MANUAL" | "WEBHOOK" | "CRON";
   cronExpression?: string;
   credentialIds?: string[];
+  gitCredentialId?: string;
+  dockerImage?: string;
+  dockerRegistry?: string;
+  dockerCredentialId?: string;
+  dockerPlatform?: string;
+  executionMode?: ExecutionMode;
+  agentId?: string;
+  agentLabels?: string[];
 }
 
 export interface UpdatePipelineRequest extends Partial<CreatePipelineRequest> {
@@ -89,7 +123,7 @@ export const DEFINITION_COLORS: Record<DefinitionType, string> = {
   FREESTYLE: "bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-900/30 dark:text-orange-400 dark:border-orange-800",
 };
 
-export const STAGE_TYPES = ["BUILD", "TEST", "DEPLOY", "CUSTOM"] as const;
+export const STAGE_TYPES = ["BUILD", "TEST", "DEPLOY", "CUSTOM", "CONDITION"] as const;
 
 // --- API functions ---
 

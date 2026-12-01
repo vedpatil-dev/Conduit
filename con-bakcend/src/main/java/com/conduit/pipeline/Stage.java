@@ -1,5 +1,7 @@
 package com.conduit.pipeline;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -9,16 +11,22 @@ import java.util.UUID;
 /**
  * A single stage within a pipeline (e.g. "build", "test", "deploy").
  */
+// Ignore unknown JSON properties and allow optional per-stage Docker image/platform overrides for polyglot monorepos.
+// Keeps older serialized Stage records compatible while letting individual stages pick custom toolchains and architectures.
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class Stage {
 
     public enum StageType {
-        BUILD, TEST, DEPLOY, CUSTOM
+        BUILD, TEST, DEPLOY, CUSTOM, CONDITION
     }
 
     private String id;
     private String name;
     private StageType type;
     private String command;
+    private String condition;
+    private String dockerImage;
+    private String dockerPlatform;
 
     /** IDs of stages this stage depends on (must complete before this runs). */
     private List<String> dependsOn = new ArrayList<>();
@@ -52,6 +60,15 @@ public class Stage {
 
     public String getCommand() { return command; }
     public void setCommand(String command) { this.command = command; }
+
+    public String getCondition() { return condition; }
+    public void setCondition(String condition) { this.condition = condition; }
+
+    public String getDockerImage() { return dockerImage; }
+    public void setDockerImage(String dockerImage) { this.dockerImage = dockerImage; }
+
+    public String getDockerPlatform() { return dockerPlatform; }
+    public void setDockerPlatform(String dockerPlatform) { this.dockerPlatform = dockerPlatform; }
 
     public List<String> getDependsOn() { return dependsOn; }
     public void setDependsOn(List<String> dependsOn) { this.dependsOn = dependsOn; }

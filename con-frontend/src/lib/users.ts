@@ -8,24 +8,26 @@ export interface UserProfile {
   username: string;
   email: string;
   role: "ADMIN" | "MANAGER" | "DEVELOPER" | "VIEWER" | "SERVICE_ACCOUNT";
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export const ROLES = ["ADMIN", "MANAGER", "DEVELOPER", "VIEWER", "SERVICE_ACCOUNT"] as const;
 
 export const ROLE_DESCRIPTIONS: Record<string, string> = {
-  ADMIN: "Full access — manage users, pipelines, settings",
-  MANAGER: "Manage pipelines and view team members",
-  DEVELOPER: "Create and run pipelines",
-  VIEWER: "View-only access to dashboards and runs",
-  SERVICE_ACCOUNT: "Automated access for CI/CD integrations",
+  ADMIN: "Full workspace access — manage team accounts, credentials, pipelines, and executions.",
+  MANAGER: "Manage pipelines and credentials, trigger runs, and view team members.",
+  DEVELOPER: "Trigger and cancel pipeline runs and inspect logs and pipeline definitions.",
+  VIEWER: "Read-only visibility across dashboards, pipelines, credentials metadata, and runs.",
+  SERVICE_ACCOUNT: "Automated read and API integration identity for CI/CD systems.",
 };
 
 export const ROLE_COLORS: Record<string, string> = {
-  ADMIN: "bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20",
-  MANAGER: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20",
-  DEVELOPER: "bg-green-500/10 text-green-600 dark:text-green-400 border-green-500/20",
-  VIEWER: "bg-gray-500/10 text-gray-600 dark:text-gray-400 border-gray-500/20",
-  SERVICE_ACCOUNT: "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20",
+  ADMIN: "bg-status-error/10 text-status-error border-status-error/25",
+  MANAGER: "bg-status-running/10 text-status-running border-status-running/25",
+  DEVELOPER: "bg-status-success/10 text-status-success border-status-success/25",
+  VIEWER: "bg-surface-elevated text-foreground-secondary border-border",
+  SERVICE_ACCOUNT: "bg-status-warning/10 text-status-warning border-status-warning/25",
 };
 
 /** Get current user profile */

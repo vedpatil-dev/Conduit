@@ -1,9 +1,25 @@
-<svg width="400" height="150" viewBox="0 0 400 150" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <path d="M40 80L75 50L110 80L145 50" stroke="#4A5568" stroke-width="12" stroke-linecap="square" stroke-linejoin="square"/>
-  
-  <path d="M40 105L75 75L110 105L145 75" stroke="#2C7A7B" stroke-width="12" stroke-linecap="square" stroke-linejoin="square"/>
-
-  <text x="170" y="85" fill="#4A5568" style="font-family: Arial, sans-serif; font-weight: bold; font-size: 42px; letter-spacing: 1px;">CONDUIT</text>
-  
-  <text x="170" y="110" fill="#718096" style="font-family: Arial, sans-serif; font-size: 16px;">Your CI/CD pipeline, visualized</text>
+<svg width="180" height="36" viewBox="0 0 180 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <path
+    d="M24 9.25H14.5C10.9101 9.25 8 12.1601 8 15.75V20.25C8 23.8399 10.9101 26.75 14.5 26.75H24"
+    stroke="#18181B"
+    stroke-width="2.6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="24.25" cy="9.25" r="2.1" fill="#18181B" />
+  <circle cx="24.25" cy="26.75" r="2.1" fill="#18181B" />
+  <path d="M14.75 18H26.5" stroke="#F97316" stroke-width="2.6" stroke-linecap="round" />
+  <circle cx="14.75" cy="18" r="2.4" fill="#F97316" />
+  <circle cx="27" cy="18" r="2.1" fill="#F97316" />
+  <text
+    x="40"
+    y="23.5"
+    fill="#18181B"
+    font-family="ui-sans-serif, system-ui, -apple-system, sans-serif"
+    font-size="16"
+    font-weight="600"
+    letter-spacing="2.8"
+  >
+    CONDUIT
+  </text>
 </svg>
