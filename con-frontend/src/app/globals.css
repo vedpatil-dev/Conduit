@@ -1,0 +1,287 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@variant dark (&:where(.dark, .dark *));
+
+/* Map CSS variables into Tailwind v4 design tokens so all components use semantic utilities. */
+/* Ensures light/dark modes and independent accent themes propagate consistently without hardcoded hex colors. */
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-surface-hover: var(--surface-hover);
+
+  --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-foreground: var(--foreground);
+  --color-foreground-secondary: var(--foreground-secondary);
+  --color-foreground-muted: var(--foreground-muted);
+
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-border: var(--accent-border);
+
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+
+  --color-status-success: var(--status-success);
+  --color-status-running: var(--status-running);
+  --color-status-warning: var(--status-warning);
+  --color-status-error: var(--status-error);
+  --color-status-pending: var(--status-pending);
+  --color-status-skipped: var(--status-skipped);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --radius-sm: calc(var(--radius) * 0.75);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) * 1.25);
+  --radius-xl: calc(var(--radius) * 1.5);
+  --radius-2xl: calc(var(--radius) * 2);
+}
+
+/* Base Light Palette and Semantic Status Tokens */
+:root {
+  --background: #FAFAFA;
+  --surface: #FFFFFF;
+  --surface-elevated: #F4F4F5;
+  --surface-hover: #EEEEF0;
+
+  --border: #E4E4E7;
+  --border-subtle: #F0F0F2;
+  --input: #E4E4E7;
+
+  --foreground: #18181B;
+  --foreground-secondary: #52525B;
+  --foreground-muted: #71717A;
+
+  --card: var(--surface);
+  --card-foreground: var(--foreground);
+  --popover: var(--surface);
+  --popover-foreground: var(--foreground);
+  --secondary: var(--surface-elevated);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--surface-elevated);
+  --muted-foreground: var(--foreground-secondary);
+  --accent: var(--surface-hover);
+  --accent-foreground: var(--foreground);
+  --destructive: #EF4444;
+
+  --radius: 0.5rem;
+
+  --sidebar: var(--surface);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--surface-hover);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+
+  /* Semantic status palette remains fixed regardless of user accent selection. */
+  --success: #22C55E;
+  --running: #3B82F6;
+  --warning: #F59E0B;
+  --error: #EF4444;
+  --pending: #A1A1AA;
+  --skipped: #71717A;
+
+  --status-success: var(--success);
+  --status-running: var(--running);
+  --status-warning: var(--warning);
+  --status-error: var(--error);
+  --status-pending: var(--pending);
+  --status-skipped: var(--skipped);
+}
+
+/* Base Dark Palette */
+.dark {
+  --background: #09090B;
+  --surface: #111114;
+  --surface-elevated: #18181B;
+  --surface-hover: #202027;
+
+  --border: #27272A;
+  --border-subtle: #202024;
+  --input: #27272A;
+
+  --foreground: #FAFAFA;
+  --foreground-secondary: #A1A1AA;
+  --foreground-muted: #71717A;
+
+  --card: var(--surface);
+  --card-foreground: var(--foreground);
+  --popover: var(--surface-elevated);
+  --popover-foreground: var(--foreground);
+  --secondary: var(--surface-elevated);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--surface-elevated);
+  --muted-foreground: var(--foreground-secondary);
+  --accent: var(--surface-hover);
+  --accent-foreground: var(--foreground);
+  --destructive: #EF4444;
+}
+
+/* Selectable Accent Themes — Indigo (default), Blue, Emerald, Violet, Orange, Rose */
+:root,
+:root[data-accent="indigo"] {
+  --primary: #4F46E5;
+  --primary-hover: #4338CA;
+  --primary-foreground: #FFFFFF;
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --accent-border: rgba(79, 70, 229, 0.28);
+  --ring: #4F46E5;
+}
+.dark,
+.dark[data-accent="indigo"] {
+  --primary: #6366F1;
+  --primary-hover: #818CF8;
+  --primary-foreground: #FFFFFF;
+  --accent-soft: rgba(99, 102, 241, 0.14);
+  --accent-border: rgba(99, 102, 241, 0.35);
+  --ring: #6366F1;
+}
+
+:root[data-accent="blue"] {
+  --primary: #2563EB;
+  --primary-hover: #1D4ED8;
+  --primary-foreground: #FFFFFF;
+  --accent-soft: rgba(37, 99, 235, 0.1);
+  --accent-border: rgba(37, 99, 235, 0.28);
+  --ring: #2563EB;
+}
+.dark[data-accent="blue"] {
+  --primary: #3B82F6;
+  --primary-hover: #60A5FA;
+  --primary-foreground: #FFFFFF;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent-border: rgba(59, 130, 246, 0.35);
+  --ring: #3B82F6;
+}
+
+:root[data-accent="emerald"] {
+  --primary: #059669;
+  --primary-hover: #047857;
+  --primary-foreground: #FFFFFF;
+  --accent-soft: rgba(5, 150, 105, 0.1);
+  --accent-border: rgba(5, 150, 105, 0.28);
+  --ring: #059669;
+}
+.dark[data-accent="emerald"] {
+  --primary: #10B981;
+  --primary-hover: #34D399;
+  --primary-foreground: #052E16;
+  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent-border: rgba(16, 185, 129, 0.35);
+  --ring: #10B981;
+}
+
+:root[data-accent="violet"] {
+  --primary: #7C3AED;
+  --primary-hover: #6D28D9;
+  --primary-foreground: #FFFFFF;
+  --accent-soft: rgba(124, 58, 237, 0.1);
+  --accent-border: rgba(124, 58, 237, 0.28);
+  --ring: #7C3AED;
+}
+.dark[data-accent="violet"] {
+  --primary: #8B5CF6;
+  --primary-hover: #A78BFA;
+  --primary-foreground: #FFFFFF;
+  --accent-soft: rgba(139, 92, 246, 0.14);
+  --accent-border: rgba(139, 92, 246, 0.35);
+  --ring: #8B5CF6;
+}
+
+:root[data-accent="orange"] {
+  --primary: #EA580C;
+  --primary-hover: #C2410C;
+  --primary-foreground: #FFFFFF;
+  --accent-soft: rgba(234, 88, 12, 0.1);
+  --accent-border: rgba(234, 88, 12, 0.28);
+  --ring: #EA580C;
+}
+.dark[data-accent="orange"] {
+  --primary: #F97316;
+  --primary-hover: #FB923C;
+  --primary-foreground: #FFFFFF;
+  --accent-soft: rgba(249, 115, 22, 0.14);
+  --accent-border: rgba(249, 115, 22, 0.35);
+  --ring: #F97316;
+}
+
+:root[data-accent="rose"] {
+  --primary: #E11D48;
+  --primary-hover: #BE123C;
+  --primary-foreground: #FFFFFF;
+  --accent-soft: rgba(225, 29, 72, 0.1);
+  --accent-border: rgba(225, 29, 72, 0.28);
+  --ring: #E11D48;
+}
+.dark[data-accent="rose"] {
+  --primary: #F43F5E;
+  --primary-hover: #FB7185;
+  --primary-foreground: #FFFFFF;
+  --accent-soft: rgba(244, 63, 94, 0.14);
+  --accent-border: rgba(244, 63, 94, 0.35);
+  --ring: #F43F5E;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+    color-scheme: light dark;
+  }
+  body {
+    @apply bg-background text-foreground font-sans text-sm antialiased;
+  }
+  code, pre, kbd, samp {
+    font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+}
+
+/* Subtle infrastructure grid surface used for auth backdrop and visual editor canvas. */
+.bg-infra-grid {
+  background-image:
+    linear-gradient(to right, var(--border-subtle) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--border-subtle) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+/* Honor reduced-motion accessibility preferences across all transitions and CSS animations. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

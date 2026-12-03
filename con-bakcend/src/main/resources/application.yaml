@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: conduit
+
+server:
+  port: ${conduit.port:8080}
+
+conduit:
+  mode: local
+  data-dir: "${CONDUIT_DATA_DIR:${user.home}/.conduit}"
+  port: 8080
+  # Allowed CORS origins
+  allowed-origins: "${CONDUIT_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}"
+  # Allow overriding refresh-cookie Secure attribute and per-step command timeout via environment variables.
+  # Supports both local HTTP and TLS deployments while preventing runaway build steps.
+  cookie-secure: ${CONDUIT_COOKIE_SECURE:}
+  step-timeout-seconds: ${CONDUIT_STEP_TIMEOUT_SECONDS:1800}
+
+logging:
+  level:
+    root: INFO
+    com.conduit: INFO
