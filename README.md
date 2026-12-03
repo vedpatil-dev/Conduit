@@ -36,7 +36,7 @@ Best for dedicated Linux servers or VPS environments.
 
 ```bash
 # 1. Download the production installer
-curl -fsSL -O https://raw.githubusercontent.com/vedpatil1345/Conduit/V1/install.sh
+curl -fsSL -O https://raw.githubusercontent.com/vedpatil1345/Conduit/main/install.sh
 
 # 2. Execute the installer
 bash install.sh
